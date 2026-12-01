@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { ESMES_BACHELOR_PROGRAMS, ESMES_MASTER_PROGRAMS } from '@/lib/partnerSchools';
+import { usePersistentUrlParam } from '@/lib/urlFilterState';
 import {
   Users,
   GraduationCap,
@@ -195,9 +196,15 @@ export default function CandidatsScreen({
   const isAdmin = currentRole === 'admin';
   const isAuthorizedToEdit = currentRole === 'admin' || currentRole === 'secretary';
 
-  const [cohortFilter, setCohortFilter] = useState('');
+  const [cohortFilter, setCohortFilter] = usePersistentUrlParam('c_q', '');
   const [activeSubTab, setActiveSubTab] = useState(1); // 1 = ServiceNow Student Record Form
-  const [relatedListTab, setRelatedListTab] = useState<'avi' | 'accommodation' | 'schools'>('accommodation');
+  const [relatedListTabRaw, setRelatedListTabRaw] = usePersistentUrlParam(
+    'c_rel',
+    'accommodation',
+    ['avi', 'accommodation', 'schools'] as const
+  );
+  const relatedListTab = relatedListTabRaw as 'avi' | 'accommodation' | 'schools';
+  const setRelatedListTab = (next: 'avi' | 'accommodation' | 'schools') => setRelatedListTabRaw(next);
 
   // Modals
   const [showNewCandidatModal, setShowNewCandidatModal] = useState(false);
@@ -279,67 +286,148 @@ export default function CandidatsScreen({
   const selectedCandidat =
     safeCandidats.find((c) => c.ref === selectedRef) || filteredCandidats[0] || safeCandidats[0];
 
-  const lastSyncedRef = useRef<{ ref: string; version: number | undefined }>({ ref: '', version: undefined });
+  // HF-01 Universal Field-Level Snapshot & Dirty-State Protection
+  const extractCandidatSnapshot = (c: any) => ({
+    full_name: c.full_name ?? '',
+    email: c.email ?? '',
+    phone: c.phone ?? '',
+    sexe: (c.sexe === 'Female' || c.sexe === 'Féminin') ? 'Female' : 'Male',
+    program: c.program ?? 'MyDigitalSchool Lyon — Dév. Web & UX/UI',
+    country: c.country ?? 'RDC (Kinshasa)',
+    nationality: c.nationality ?? 'Congolaise (RDC)',
+    admission_status: c.admission_status ?? 'Admitted — Partner School Lyon',
+    procedure_status: c.procedure_status ?? c.stage_badge ?? 'Milestone 2',
+    parent_full_name: c.parent_full_name ?? '',
+    parent_relation: c.parent_relation ?? 'Parent',
+    parent_phone: c.parent_phone ?? '',
+    parent_email: c.parent_email ?? '',
+    description:
+      c.description ??
+      `${c.full_name} is pursuing higher education admission at partner campuses in Lyon. Academic profile verified with verified diplomas.`,
+    visa_status: (c.visa_status ?? 'Not Applied') as 'Not Applied' | 'In Preparation' | 'Submitted' | 'Obtained' | 'Refused' | 'Withdrawn',
+    visa_submission_date: c.visa_submission_date ?? '',
+    visa_decision_date: c.visa_decision_date ?? '',
+    visa_outcome_notes: c.visa_outcome_notes ?? '',
+    application_year: c.application_year ?? '2027–2028',
+  });
 
-  // Sync form state when selectedCandidat changes or updates in the background (without overwriting dirty edits)
+  type CandidatSnapshot = ReturnType<typeof extractCandidatSnapshot>;
+
+  const baseSnapshotRef = useRef<{
+    ref: string;
+    version: number | undefined;
+    fields: CandidatSnapshot | null;
+  }>({ ref: '', version: undefined, fields: null });
+
+  const getLocalSnapshot = (): CandidatSnapshot => ({
+    full_name: formFullName,
+    email: formEmail,
+    phone: formPhone,
+    sexe: formSexe,
+    program: formProgram,
+    country: formCountry,
+    nationality: formNationality,
+    admission_status: formAdmissionStatus,
+    procedure_status: formProcedureStatus,
+    parent_full_name: formParentFullName,
+    parent_relation: formParentRelation,
+    parent_phone: formParentPhone,
+    parent_email: formParentEmail,
+    description: formDescription,
+    visa_status: formVisaStatus,
+    visa_submission_date: formVisaSubmissionDate,
+    visa_decision_date: formVisaDecisionDate,
+    visa_outcome_notes: formVisaOutcomeNotes,
+    application_year: formApplicationYear,
+  });
+
+  const fieldSetters: { [K in keyof CandidatSnapshot]: (v: CandidatSnapshot[K]) => void } = {
+    full_name: setFormFullName,
+    email: setFormEmail,
+    phone: setFormPhone,
+    sexe: setFormSexe,
+    program: setFormProgram,
+    country: setFormCountry,
+    nationality: setFormNationality,
+    admission_status: setFormAdmissionStatus,
+    procedure_status: setFormProcedureStatus,
+    parent_full_name: setFormParentFullName,
+    parent_relation: setFormParentRelation,
+    parent_phone: setFormParentPhone,
+    parent_email: setFormParentEmail,
+    description: setFormDescription,
+    visa_status: setFormVisaStatus,
+    visa_submission_date: setFormVisaSubmissionDate,
+    visa_decision_date: setFormVisaDecisionDate,
+    visa_outcome_notes: setFormVisaOutcomeNotes,
+    application_year: setFormApplicationYear,
+  };
+
+  // Universal field-level sync: clean fields always receive remote updates; dirty fields are preserved
   useEffect(() => {
     if (!selectedCandidat) return;
-    const isSameRecord = lastSyncedRef.current.ref === selectedCandidat.ref;
-    const versionChanged = lastSyncedRef.current.version !== selectedCandidat.version;
+    const incoming = extractCandidatSnapshot(selectedCandidat);
+    const prev = baseSnapshotRef.current;
+    const isSameRecord = prev.ref === selectedCandidat.ref && prev.fields !== null;
 
-    if (isSameRecord && !versionChanged) return;
-
-    if (isSameRecord && versionChanged) {
-      // Check if user currently has unsaved edits before applying background update
-      const hasUnsavedChanges = Boolean(
-        formFullName.trim() !== (selectedCandidat.full_name || '').trim() ||
-        formEmail.trim() !== (selectedCandidat.email || '').trim() ||
-        formPhone.trim() !== (selectedCandidat.phone || '').trim() ||
-        formParentFullName.trim() !== (selectedCandidat.parent_full_name || '').trim() ||
-        formNewComment.trim().length > 0
-      );
-      if (hasUnsavedChanges) {
-        lastSyncedRef.current = { ref: selectedCandidat.ref, version: selectedCandidat.version };
-        onNotify?.(
-          isEn
-            ? `Another advisor updated ${selectedCandidat.ref}. Your unsaved edits were preserved — review before saving.`
-            : `Un autre conseiller a mis à jour ${selectedCandidat.ref}. Vos modifications non enregistrées ont été préservées.`
-        );
-        return;
-      }
+    if (!isSameRecord) {
+      // Full hydration on initial load or switching to a different student record
+      (Object.keys(incoming) as Array<keyof CandidatSnapshot>).forEach((k) => {
+        (fieldSetters[k] as (v: any) => void)(incoming[k]);
+      });
+      setFormNewComment('');
+      baseSnapshotRef.current = {
+        ref: selectedCandidat.ref,
+        version: selectedCandidat.version,
+        fields: incoming,
+      };
+      onEditingChange?.(false);
+      return;
     }
 
-    lastSyncedRef.current = { ref: selectedCandidat.ref, version: selectedCandidat.version };
-    setFormFullName(selectedCandidat.full_name || '');
-    setFormEmail(selectedCandidat.email || '');
-    setFormPhone(selectedCandidat.phone || '');
-    setFormSexe((selectedCandidat.sexe === 'Female' || selectedCandidat.sexe === 'Féminin') ? 'Female' : 'Male');
-    setFormProgram(selectedCandidat.program || 'MyDigitalSchool Lyon — Dév. Web & UX/UI');
-    setFormCountry(selectedCandidat.country || 'RDC (Kinshasa)');
-    setFormNationality(selectedCandidat.nationality || 'Congolaise (RDC)');
-    setFormAdmissionStatus(
-      selectedCandidat.admission_status || 'Admitted — Partner School Lyon'
-    );
-    setFormProcedureStatus(
-      selectedCandidat.procedure_status || selectedCandidat.stage_badge || 'Milestone 2'
-    );
-    setFormParentFullName(selectedCandidat.parent_full_name || '');
-    setFormParentRelation(selectedCandidat.parent_relation || 'Parent');
-    setFormParentPhone(selectedCandidat.parent_phone || '');
-    setFormParentEmail(selectedCandidat.parent_email || '');
-    setFormDescription(
-      selectedCandidat.description ||
-        `${selectedCandidat.full_name} is pursuing higher education admission at partner campuses in Lyon. Academic profile verified with verified diplomas.`
-    );
-    setFormVisaStatus(selectedCandidat.visa_status || 'Not Applied');
-    setFormVisaSubmissionDate(selectedCandidat.visa_submission_date || '');
-    setFormVisaDecisionDate(selectedCandidat.visa_decision_date || '');
-    setFormVisaOutcomeNotes(selectedCandidat.visa_outcome_notes || '');
-    setFormApplicationYear(selectedCandidat.application_year || '2027–2028');
-    setFormNewComment('');
-    onEditingChange?.(false);
+    // Same record: compare every field against baseSnapshotRef (NOT against incoming!)
+    const local = getLocalSnapshot();
+    const base = prev.fields!;
+    const conflictedFields: string[] = [];
+    const updatedBase: CandidatSnapshot = { ...base };
+    let anyRemoteChange = prev.version !== selectedCandidat.version;
+
+    (Object.keys(incoming) as Array<keyof CandidatSnapshot>).forEach((k) => {
+      const remoteChanged = incoming[k] !== base[k];
+      const localDirty = local[k] !== base[k];
+      if (remoteChanged) {
+        anyRemoteChange = true;
+        if (!localDirty) {
+          // Field is clean locally -> apply remote update immediately
+          (fieldSetters[k] as (v: any) => void)(incoming[k]);
+          (updatedBase as any)[k] = incoming[k];
+        } else if (incoming[k] !== local[k]) {
+          // Both local and remote modified the same field -> preserve local edit & flag conflict
+          conflictedFields.push(k);
+        } else {
+          // Both converged to identical value
+          (updatedBase as any)[k] = incoming[k];
+        }
+      }
+    });
+
+    if (anyRemoteChange) {
+      baseSnapshotRef.current = {
+        ref: selectedCandidat.ref,
+        // Keep pre-conflict version if same-field conflict exists so stale-version HTTP 409 protects data
+        version: conflictedFields.length > 0 ? prev.version : selectedCandidat.version,
+        fields: updatedBase,
+      };
+      if (conflictedFields.length > 0) {
+        onNotify?.(
+          isEn
+            ? `Another advisor updated ${selectedCandidat.ref} (${conflictedFields.join(', ')}). Your unsaved edits were preserved — review before saving.`
+            : `Un autre conseiller a mis à jour ${selectedCandidat.ref} (${conflictedFields.join(', ')}). Vos modifications non enregistrées ont été préservées.`
+        );
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCandidat?.ref, selectedCandidat?.version]);
+  }, [selectedCandidat]);
 
   // Track dirty / editing state to update real-time collaborator presence
   useEffect(() => {
@@ -470,7 +558,7 @@ export default function CandidatsScreen({
           visa_decision_date: formVisaDecisionDate || null,
           visa_outcome_notes: formVisaOutcomeNotes || null,
           application_year: formApplicationYear || '2027–2028',
-          version: selectedCandidat.version,
+          version: baseSnapshotRef.current.version ?? selectedCandidat.version,
         }),
       });
 

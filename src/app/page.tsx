@@ -53,6 +53,7 @@ import {
 import { KnowledgeBaseScreen } from '@/components/KnowledgeBaseScreen';
 import { ACADEMIC_INTAKE_OPTIONS, ACADEMIC_YEAR_OPTIONS } from '@/lib/academicIntake';
 import { ESMES_BACHELOR_PROGRAMS, ESMES_MASTER_PROGRAMS } from '@/lib/partnerSchools';
+import { usePersistentUrlParam } from '@/lib/urlFilterState';
 import { GuidedTour } from '@/components/GuidedTour';
 
 type NavTab =
@@ -112,11 +113,11 @@ export default function LiecWorkspacePage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [userRole, setUserRole] = useState<'admin' | 'secretary' | 'avi' | null>(null);
   const [rolePreview, setRolePreview] = useState<'admin' | 'secretary' | 'avi'>('admin');
-  const [globalSearch, setGlobalSearch] = useState('');
+  const [globalSearch, setGlobalSearch] = usePersistentUrlParam('q', '');
   const [showNewDemandeModal, setShowNewDemandeModal] = useState(false);
   const [isSubmittingDemande, setIsSubmittingDemande] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
-  const [selectedIntakeHeader, setSelectedIntakeHeader] = useState('full_2026');
+  const [selectedIntakeHeader, setSelectedIntakeHeader] = usePersistentUrlParam('intake', 'full_2026');
 
   // Guided Tour State
   const [showGuidedTour, setShowGuidedTour] = useState(false);
@@ -458,21 +459,34 @@ export default function LiecWorkspacePage() {
     return () => window.removeEventListener('pageshow', handlePageShow);
   }, [performLogout]);
 
-  // Prevent browser back arrow from dropping user onto login page or exiting workspace
+  // HF-02: Restore module & record state on browser Back/Forward navigation
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    window.history.pushState({ liecWorkspaceSession: true }, '', window.location.href);
-
     const handlePopState = () => {
-      window.history.pushState({ liecWorkspaceSession: true }, '', window.location.href);
+      try {
+        const urlParams = new URLSearchParams(window.location.search);
+        const requestedTab = urlParams.get('tab') as NavTab | null;
+        const validTabs: NavTab[] = [
+          'overview', 'demandes', 'prospects', 'candidats', 'prepa',
+          'services', 'accommodation', 'programme_reports', 'contenus', 'rapports',
+          'notifications', 'parametres', 'aide'
+        ];
+        if (requestedTab && validTabs.includes(requestedTab) && isNavVisible(requestedTab)) {
+          setActiveTab(requestedTab);
+        }
+        const candRef = urlParams.get('ref') || urlParams.get('candidat') || '';
+        if (candRef) setSelectedCandidatRef(candRef);
+        const demRef = urlParams.get('demande') || '';
+        if (demRef) setSelectedDemandeRef(demRef);
+      } catch {}
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => {
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, isNavVisible]);
 
   // Initial authentication enforcement & load ONCE on mount
   useEffect(() => {
