@@ -286,6 +286,17 @@ export default function CandidatsScreen({
   const selectedCandidat =
     safeCandidats.find((c) => c.ref === selectedRef) || filteredCandidats[0] || safeCandidats[0];
 
+  // Timezone-safe YYYY-MM-DD normalization for PostgreSQL DATE / ISO timestamps (DEF-v158-01)
+  const normalizeDateOnly = (val: unknown): string => {
+    if (val === null || val === undefined || val === '') return '';
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      return val.toISOString().slice(0, 10);
+    }
+    const str = String(val).trim();
+    const match = str.match(/^(\d{4}-\d{2}-\d{2})/);
+    return match ? match[1] : str;
+  };
+
   // HF-01 Universal Field-Level Snapshot & Dirty-State Protection
   const extractCandidatSnapshot = (c: any) => ({
     full_name: c.full_name ?? '',
@@ -305,8 +316,8 @@ export default function CandidatsScreen({
       c.description ??
       `${c.full_name} is pursuing higher education admission at partner campuses in Lyon. Academic profile verified with verified diplomas.`,
     visa_status: (c.visa_status ?? 'Not Applied') as 'Not Applied' | 'In Preparation' | 'Submitted' | 'Obtained' | 'Refused' | 'Withdrawn',
-    visa_submission_date: c.visa_submission_date ?? '',
-    visa_decision_date: c.visa_decision_date ?? '',
+    visa_submission_date: normalizeDateOnly(c.visa_submission_date),
+    visa_decision_date: normalizeDateOnly(c.visa_decision_date),
     visa_outcome_notes: c.visa_outcome_notes ?? '',
     application_year: c.application_year ?? '2027–2028',
   });
@@ -335,8 +346,8 @@ export default function CandidatsScreen({
     parent_email: formParentEmail,
     description: formDescription,
     visa_status: formVisaStatus,
-    visa_submission_date: formVisaSubmissionDate,
-    visa_decision_date: formVisaDecisionDate,
+    visa_submission_date: normalizeDateOnly(formVisaSubmissionDate),
+    visa_decision_date: normalizeDateOnly(formVisaDecisionDate),
     visa_outcome_notes: formVisaOutcomeNotes,
     application_year: formApplicationYear,
   });
@@ -451,8 +462,8 @@ export default function CandidatsScreen({
       formParentEmail.trim() !== (selectedCandidat.parent_email || '').trim() ||
       formDescription.trim() !== (selectedCandidat.description || '').trim() ||
       formVisaStatus !== (selectedCandidat.visa_status || 'Not Applied') ||
-      formVisaSubmissionDate !== (selectedCandidat.visa_submission_date || '') ||
-      formVisaDecisionDate !== (selectedCandidat.visa_decision_date || '') ||
+      normalizeDateOnly(formVisaSubmissionDate) !== normalizeDateOnly(selectedCandidat.visa_submission_date) ||
+      normalizeDateOnly(formVisaDecisionDate) !== normalizeDateOnly(selectedCandidat.visa_decision_date) ||
       formVisaOutcomeNotes.trim() !== (selectedCandidat.visa_outcome_notes || '').trim() ||
       formApplicationYear.trim() !== (selectedCandidat.application_year || '2027–2028').trim() ||
       Boolean(formNewComment && formNewComment.trim())
@@ -554,8 +565,8 @@ export default function CandidatsScreen({
           description: formDescription.trim(),
           new_comment: formNewComment.trim(),
           visa_status: formVisaStatus,
-          visa_submission_date: formVisaSubmissionDate || null,
-          visa_decision_date: formVisaDecisionDate || null,
+          visa_submission_date: normalizeDateOnly(formVisaSubmissionDate) || null,
+          visa_decision_date: normalizeDateOnly(formVisaDecisionDate) || null,
           visa_outcome_notes: formVisaOutcomeNotes || null,
           application_year: formApplicationYear || '2027–2028',
           version: baseSnapshotRef.current.version ?? selectedCandidat.version,
