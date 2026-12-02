@@ -1,8 +1,11 @@
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
 import { PGlite } from '@electric-sql/pglite';
+
+// Preserve PostgreSQL DATE (OID 1082) as exact YYYY-MM-DD strings without local-timezone Date shifting (DEF-v158-02)
+types.setTypeParser(1082, (val: string) => val);
 
 interface QueryResult<T = any> {
   rows: T[];
