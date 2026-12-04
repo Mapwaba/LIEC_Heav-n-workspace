@@ -4,14 +4,16 @@ import { ensureCollaborationSchema } from '@/lib/collaborationSchema';
 import { authorizeRecordAccess, getActiveRecordViewers } from '@/lib/recordPresence';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 /**
  * Authenticated Server-Sent Events (SSE) stream for a specific student record.
- * Pushes:
- *  - `presence`: deduplicated active viewers of this exact student record
- *  - `record_updated`: metadata-only notification immediately after a DB commit
- *
- * Works across all serverless instances via PostgreSQL without requiring a paid external broker.
+ * - Explicit `maxDuration = 60` with clean server-side close at 50s so EventSource auto-reconnects safely.
+ * - Durable event recovery via `Last-Event-ID` header (and `?lastEventId=` fallback) backed by `student_record_events`.
+ * - Uses short-lived pooled queries (no long-lived LISTEN client held on PgBouncer transaction poolers, zero connection leaks).
+ * - Pushes:
+ *    - `presence`: deduplicated active viewers of this exact student record
+ *    - `record_updated`: metadata-only notification with persistent SSE `id:` immediately after DB commit
  */
 export async function GET(
   req: NextRequest,
@@ -24,35 +26,98 @@ export async function GET(
 
   await ensureCollaborationSchema(db);
 
+  const rawLastId =
+    req.headers.get('last-event-id') ||
+    new URL(req.url).searchParams.get('lastEventId') ||
+    '';
+  const parsedLastId = /^\d+$/.test(rawLastId.trim()) ? Number(rawLastId.trim()) : null;
+
   const encoder = new TextEncoder();
   const signal = req.signal;
 
   const stream = new ReadableStream({
     async start(controller) {
       let closed = false;
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+
+      const closeStream = () => {
+        if (closed) return;
+        closed = true;
+        if (timerId) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        try {
+          controller.close();
+        } catch {}
+      };
+
       const safeEnqueue = (chunk: string) => {
         if (closed) return;
         try {
           controller.enqueue(encoder.encode(chunk));
         } catch {
-          closed = true;
+          closeStream();
         }
       };
 
-      const sendEvent = (eventName: string, data: unknown) => {
-        safeEnqueue(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+      const sendEvent = (eventName: string, data: unknown, eventId?: number | string) => {
+        const idLine = eventId !== undefined ? `id: ${eventId}\n` : '';
+        safeEnqueue(`${idLine}event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
       };
 
-      // Initial cursor for student_record_events
+      // Resolve durable event cursor
       let lastEventId = 0;
-      try {
-        const cursorRes = await db.query(
-          `SELECT COALESCE(MAX(id), 0) AS max_id FROM student_record_events WHERE record_ref = $1`,
-          [ref]
+      if (parsedLastId !== null) {
+        lastEventId = parsedLastId;
+      } else {
+        try {
+          const cursorRes = await db.query(
+            `SELECT COALESCE(MAX(id), 0) AS max_id FROM student_record_events WHERE record_ref = $1`,
+            [ref]
+          );
+          lastEventId = Number(cursorRes.rows[0]?.max_id || 0);
+        } catch {
+          lastEventId = 0;
+        }
+      }
+
+      // Inform client of retry interval & initial cursor
+      safeEnqueue(`retry: 2000\n`);
+      sendEvent('connected', { record_ref: ref, cursor: lastEventId }, lastEventId);
+
+      // Immediately replay any missed events when reconnecting with Last-Event-ID
+      const flushNewEvents = async () => {
+        const evRes = await db.query(
+          `SELECT id, record_ref, version, updated_by_user_id, changed_fields, created_at
+           FROM student_record_events
+           WHERE record_ref = $1 AND id > $2
+           ORDER BY id ASC
+           LIMIT 25`,
+          [ref, lastEventId]
         );
-        lastEventId = Number(cursorRes.rows[0]?.max_id || 0);
-      } catch {
-        lastEventId = 0;
+        for (const row of evRes.rows) {
+          const idNum = Number(row.id);
+          lastEventId = Math.max(lastEventId, idNum);
+          sendEvent(
+            'record_updated',
+            {
+              id: idNum,
+              record_ref: row.record_ref,
+              version: row.version,
+              updated_by_user_id: row.updated_by_user_id,
+              changed_fields: Array.isArray(row.changed_fields) ? row.changed_fields : [],
+              updated_at: row.created_at,
+            },
+            idNum
+          );
+        }
+      };
+
+      if (parsedLastId !== null) {
+        try {
+          await flushNewEvents();
+        } catch {}
       }
 
       // Send initial presence snapshot immediately
@@ -64,17 +129,12 @@ export async function GET(
       } catch {}
 
       const startedAt = Date.now();
-      const MAX_STREAM_MS = 50_000; // Cleanly close before serverless timeout; EventSource auto-reconnects
+      const MAX_STREAM_MS = 50_000; // Cleanly close before Vercel maxDuration (60s)
       let ticks = 0;
 
       const tick = async () => {
         if (closed || signal.aborted || Date.now() - startedAt > MAX_STREAM_MS) {
-          if (!closed) {
-            closed = true;
-            try {
-              controller.close();
-            } catch {}
-          }
+          closeStream();
           return;
         }
 
@@ -82,26 +142,7 @@ export async function GET(
 
         try {
           // 1. Check for newly committed record_updated events (sub-second push)
-          const evRes = await db.query(
-            `SELECT id, record_ref, version, updated_by_user_id, changed_fields, created_at
-             FROM student_record_events
-             WHERE record_ref = $1 AND id > $2
-             ORDER BY id ASC
-             LIMIT 10`,
-            [ref, lastEventId]
-          );
-
-          for (const row of evRes.rows) {
-            lastEventId = Math.max(lastEventId, Number(row.id));
-            sendEvent('record_updated', {
-              id: row.id,
-              record_ref: row.record_ref,
-              version: row.version,
-              updated_by_user_id: row.updated_by_user_id,
-              changed_fields: Array.isArray(row.changed_fields) ? row.changed_fields : [],
-              updated_at: row.created_at,
-            });
-          }
+          await flushNewEvents();
 
           // 2. Check presence every 2nd tick (~1.6s) and push only when changed
           if (ticks % 2 === 0) {
@@ -118,22 +159,16 @@ export async function GET(
             safeEnqueue(`: ping\n\n`);
           }
         } catch (err) {
-          console.warn('[RECORD STREAM] Tick error:', err);
+          console.warn('[RECORD STREAM] Tick error for record stream:', (err as Error)?.message || 'unknown');
         }
 
         if (!closed && !signal.aborted) {
-          setTimeout(tick, 800);
+          timerId = setTimeout(tick, 800);
         }
       };
 
-      signal.addEventListener('abort', () => {
-        closed = true;
-        try {
-          controller.close();
-        } catch {}
-      });
-
-      setTimeout(tick, 800);
+      signal.addEventListener('abort', closeStream);
+      timerId = setTimeout(tick, 800);
     },
   });
 
