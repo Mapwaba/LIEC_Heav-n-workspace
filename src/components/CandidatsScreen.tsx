@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ESMES_BACHELOR_PROGRAMS, ESMES_MASTER_PROGRAMS } from '@/lib/partnerSchools';
 import { usePersistentUrlParam } from '@/lib/urlFilterState';
+import RecordPresenceAvatars, { type RecordViewerItem } from '@/components/RecordPresenceAvatars';
 import {
   Users,
   GraduationCap,
@@ -246,6 +247,8 @@ export default function CandidatsScreen({
   const [formVisaOutcomeNotes, setFormVisaOutcomeNotes] = useState('');
   const [formApplicationYear, setFormApplicationYear] = useState('2027–2028');
   const [purgingDocuments, setPurgingDocuments] = useState(false);
+  const [recordViewers, setRecordViewers] = useState<RecordViewerItem[]>([]);
+  const tabIdRef = useRef<string>(`tab_${Math.random().toString(36).slice(2, 10)}`);
   const [showPurgeConfirmModal, setShowPurgeConfirmModal] = useState(false);
 
   // New Candidat Form
@@ -439,6 +442,84 @@ export default function CandidatsScreen({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCandidat]);
+
+  // Record-level live presence + SSE event-driven instant synchronization (replaces 10s polling)
+  useEffect(() => {
+    const ref = selectedCandidat?.ref;
+    if (!ref) {
+      setRecordViewers([]);
+      return;
+    }
+
+    let cancelled = false;
+    const tabId = tabIdRef.current;
+    const encodedRef = encodeURIComponent(ref);
+
+    const sendRecordHeartbeat = async () => {
+      try {
+        const res = await fetch(`/api/candidats/${encodedRef}/presence`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tab_id: tabId }),
+        });
+        if (!cancelled && res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.ok && Array.isArray(data.viewers)) {
+            setRecordViewers(data.viewers);
+          }
+        }
+      } catch {}
+    };
+
+    const sendRecordLeave = () => {
+      try {
+        fetch(`/api/candidats/${encodedRef}/presence?tab_id=${encodeURIComponent(tabId)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          keepalive: true,
+        }).catch(() => {});
+      } catch {}
+    };
+
+    sendRecordHeartbeat();
+    const hbInterval = setInterval(sendRecordHeartbeat, 15000);
+
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(`/api/candidats/${encodedRef}/stream`, { withCredentials: true });
+      es.addEventListener('presence', (ev: MessageEvent) => {
+        if (cancelled) return;
+        try {
+          const data = JSON.parse(ev.data);
+          if (Array.isArray(data.viewers)) {
+            setRecordViewers(data.viewers);
+          }
+        } catch {}
+      });
+      es.addEventListener('record_updated', () => {
+        if (cancelled) return;
+        if (onRefresh) {
+          Promise.resolve(onRefresh()).catch(() => {});
+        }
+      });
+    } catch {}
+
+    window.addEventListener('pagehide', sendRecordLeave);
+    window.addEventListener('beforeunload', sendRecordLeave);
+
+    return () => {
+      cancelled = true;
+      clearInterval(hbInterval);
+      window.removeEventListener('pagehide', sendRecordLeave);
+      window.removeEventListener('beforeunload', sendRecordLeave);
+      try {
+        es?.close();
+      } catch {}
+      sendRecordLeave();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCandidat?.ref]);
 
   // Track dirty / editing state to update real-time collaborator presence
   useEffect(() => {
@@ -1123,55 +1204,59 @@ export default function CandidatsScreen({
             </div>
           </div>
 
-          {/* Sub-Tabs: ServiceNow Student Record vs Milestones & Documents */}
-          <div className="border-b border-slate-200 px-6 bg-[#f9fbfd] flex items-center gap-6 overflow-x-auto text-xs font-bold">
-            <button
-              onClick={() => setActiveSubTab(1)}
-              className={`py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
-                activeSubTab === 1
-                  ? 'border-indigo-600 text-indigo-700 font-extrabold'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <FileText className="w-4 h-4" />
-              <span>{isEn ? 'Student Profile & Details' : 'Profil & Dossier Étudiant'}</span>
-            </button>
+          {/* Sub-Tabs: ServiceNow Student Record vs Milestones & Documents + Right-Aligned Record Presence */}
+          <div className="border-b border-slate-200 px-6 bg-[#f9fbfd] flex items-center justify-between gap-4 text-xs font-bold">
+            <div className="flex items-center gap-6 overflow-x-auto min-w-0">
+              <button
+                onClick={() => setActiveSubTab(1)}
+                className={`py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                  activeSubTab === 1
+                    ? 'border-indigo-600 text-indigo-700 font-extrabold'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <FileText className="w-4 h-4" />
+                <span>{isEn ? 'Student Profile & Details' : 'Profil & Dossier Étudiant'}</span>
+              </button>
 
-            <button
-              onClick={() => setActiveSubTab(2)}
-              className={`py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
-                activeSubTab === 2
-                  ? 'border-indigo-600 text-indigo-700 font-extrabold'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{isEn ? 'Academic Milestones' : 'Jalons Académiques'}</span>
-            </button>
+              <button
+                onClick={() => setActiveSubTab(2)}
+                className={`py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                  activeSubTab === 2
+                    ? 'border-indigo-600 text-indigo-700 font-extrabold'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{isEn ? 'Academic Milestones' : 'Jalons Académiques'}</span>
+              </button>
 
-            <button
-              onClick={() => setActiveSubTab(3)}
-              className={`py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
-                activeSubTab === 3
-                  ? 'border-indigo-600 text-indigo-700 font-extrabold'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Building2 className="w-4 h-4" />
-              <span>{isEn ? `Partner School Targets (${linkedSchoolApplications.length})` : `Vœux Écoles Partenaires (${linkedSchoolApplications.length})`}</span>
-            </button>
+              <button
+                onClick={() => setActiveSubTab(3)}
+                className={`py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                  activeSubTab === 3
+                    ? 'border-indigo-600 text-indigo-700 font-extrabold'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Building2 className="w-4 h-4" />
+                <span>{isEn ? `Partner School Targets (${linkedSchoolApplications.length})` : `Vœux Écoles Partenaires (${linkedSchoolApplications.length})`}</span>
+              </button>
 
-            <button
-              onClick={() => setActiveSubTab(4)}
-              className={`py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
-                activeSubTab === 4
-                  ? 'border-indigo-600 text-indigo-700 font-extrabold'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <ClipboardCheck className="w-4 h-4" />
-              <span>{isEn ? `Documents (${selectedCandidat.pieces?.length || 0})` : `Pièces Justificatives (${selectedCandidat.pieces?.length || 0})`}</span>
-            </button>
+              <button
+                onClick={() => setActiveSubTab(4)}
+                className={`py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                  activeSubTab === 4
+                    ? 'border-indigo-600 text-indigo-700 font-extrabold'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <ClipboardCheck className="w-4 h-4" />
+                <span>{isEn ? `Documents (${selectedCandidat.pieces?.length || 0})` : `Pièces Justificatives (${selectedCandidat.pieces?.length || 0})`}</span>
+              </button>
+            </div>
+
+            <RecordPresenceAvatars viewers={recordViewers} />
           </div>
 
           {/* TAB 1: SERVICENOW INCIDENT-INSPIRED STUDENT RECORD FORM */}

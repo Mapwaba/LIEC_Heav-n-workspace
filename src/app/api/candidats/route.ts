@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, withTransaction } from '../../../lib/db';
 import { authenticateServerRequest, evaluateModuleAccess, applyFieldLevelAcl } from '../../../lib/rbac';
 import { allocateCandidatRef } from '../../../lib/referenceAllocator';
+import { emitStudentRecordUpdatedEvent } from '../../../lib/collaborationSchema';
 
 function corsHeaders() {
   return {
@@ -626,6 +627,13 @@ export async function PUT(req: NextRequest) {
     const updatedRes = await db.query('SELECT * FROM candidats WHERE ref = $1', [ref]);
     const updated = updatedRes.rows[0];
 
+    await emitStudentRecordUpdatedEvent(db, {
+      recordRef: ref,
+      version: Number(updated?.version || 1),
+      updatedByUserId: String(user.id || user.email),
+      changedFields: changeDetails,
+    });
+
     return NextResponse.json({
       success: true,
       ok: true,
@@ -867,6 +875,12 @@ export async function PATCH(req: NextRequest) {
         'UPDATE candidats SET jalons_json = $1, progress_pct = $2, stage_badge = $3, history_json = $4, version = version + 1, updated_at = NOW() WHERE ref = $5',
         [JSON.stringify(jalons), nextPct, `En cours (Jalon ${jalonNum})`, JSON.stringify(history), ref]
       );
+      await emitStudentRecordUpdatedEvent(db, {
+        recordRef: ref,
+        version: Number(cand.version || 1) + 1,
+        updatedByUserId: String(auth.user.id || auth.user.email),
+        changedFields: ['jalons'],
+      });
       return NextResponse.json({ ok: true, jalons, progress_pct: nextPct, history }, { headers: corsHeaders() });
     }
 
@@ -881,6 +895,12 @@ export async function PATCH(req: NextRequest) {
         JSON.stringify(pieces),
         ref,
       ]);
+      await emitStudentRecordUpdatedEvent(db, {
+        recordRef: ref,
+        version: Number(cand.version || 1) + 1,
+        updatedByUserId: String(auth.user.id || auth.user.email),
+        changedFields: ['pieces'],
+      });
       await db.query(
         `INSERT INTO audit_logs (actor, action, entity_ref, outcome)
          VALUES ($1, 'Mise à jour statut pièce dossier candidat', $2, 'Succès')`,
