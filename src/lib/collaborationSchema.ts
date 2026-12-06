@@ -24,6 +24,12 @@ export async function ensureCollaborationSchema(db: DBClient): Promise<void> {
   await db
     .query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_updated_at TIMESTAMPTZ`)
     .catch(() => {});
+  await db
+    .query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1`)
+    .catch(() => {});
+  await db
+    .query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`)
+    .catch(() => {});
 
   // 2. Dedicated student record-level presence (separate from global user_presence)
   await db.query(`
