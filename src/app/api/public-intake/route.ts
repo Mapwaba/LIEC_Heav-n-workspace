@@ -76,8 +76,8 @@ export async function GET(req: NextRequest) {
     await ensurePublicIntakeSchema(db);
 
     const res = await db.query(
-      `SELECT id, ref, full_name, email, phone, country_name, country_flag, city,
-              program, budget_range, status, assigned_to, parent_full_name, parent_phone,
+      `SELECT id, ref, full_name, email, phone, country_name, flag AS country_flag, city,
+              program, budget_range, status, adviser AS assigned_to, parent_full_name, parent_phone,
               graduation_year, current_activity, final_year_university,
               intake_source, intake_submitted_at, created_at
        FROM demandes
@@ -190,7 +190,7 @@ export async function POST(req: NextRequest) {
 
     await db.query(
       `INSERT INTO demandes (
-        ref, initials, full_name, email, phone, country_code, country_name, country_flag, city,
+        ref, initials, full_name, email, phone, country_code, country_name, flag, city,
         program, budget_range, status, parent_full_name, parent_phone,
         graduation_year, current_activity, final_year_university,
         idempotency_key, intake_source, intake_submitted_at, created_at
