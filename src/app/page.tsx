@@ -55,6 +55,8 @@ import { ACADEMIC_INTAKE_OPTIONS, ACADEMIC_YEAR_OPTIONS } from '@/lib/academicIn
 import { ESMES_BACHELOR_PROGRAMS, ESMES_MASTER_PROGRAMS } from '@/lib/partnerSchools';
 import { usePersistentUrlParam } from '@/lib/urlFilterState';
 import { GuidedTour } from '@/components/GuidedTour';
+import UserAvatar from '@/components/UserAvatar';
+import ProfilePhotoModal from '@/components/ProfilePhotoModal';
 
 type NavTab =
   | 'overview'
@@ -117,6 +119,11 @@ export default function LiecWorkspacePage() {
   const [showNewDemandeModal, setShowNewDemandeModal] = useState(false);
   const [isSubmittingDemande, setIsSubmittingDemande] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showProfilePhotoModal, setShowProfilePhotoModal] = useState(false);
+  const [userAvatarState, setUserAvatarState] = useState<{ has_avatar: boolean; avatar_updated_at: number | null }>({
+    has_avatar: false,
+    avatar_updated_at: null,
+  });
   const [selectedIntakeHeader, setSelectedIntakeHeader] = usePersistentUrlParam('intake', 'full_2026');
 
   // Guided Tour State
@@ -613,7 +620,27 @@ export default function LiecWorkspacePage() {
     } catch {}
   }, [isAuthenticated, checkingAuth, activeTab, selectedCandidatRef, selectedDemandeRef]);
 
-  // HF-01: Immediate cross-tab sync (BroadcastChannel + storage) + 10-second background reconciliation fallback
+  // Load authenticated user's profile avatar metadata
+  useEffect(() => {
+    if (!isAuthenticated || !currentUser?.id) return;
+    let cancelled = false;
+    fetch('/api/profile/avatar', { credentials: 'include', cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.ok) {
+          setUserAvatarState({
+            has_avatar: Boolean(data.has_avatar),
+            avatar_updated_at: data.avatar_updated_at ?? null,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, currentUser?.id]);
+
+  // Event-driven workspace sync (visibility/focus recovery + cross-tab BroadcastChannel/storage; 10s polling removed)
   useEffect(() => {
     if (!isAuthenticated || !currentUser?.email) return;
 
@@ -621,8 +648,6 @@ export default function LiecWorkspacePage() {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fetchWorkspace(currentUser.email);
     };
-
-    const syncInterval = setInterval(triggerSync, 10000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') triggerSync();
@@ -646,7 +671,6 @@ export default function LiecWorkspacePage() {
     window.addEventListener('storage', handleStorage);
 
     return () => {
-      clearInterval(syncInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', triggerSync);
       window.removeEventListener('storage', handleStorage);
@@ -1715,17 +1739,14 @@ export default function LiecWorkspacePage() {
         <div className="p-3 border-t border-[#eef3f8]">
           <div className="rounded-2xl border border-[#e6eef6] bg-[#f8fbff] p-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-9 w-9 rounded-full bg-[#092342] text-white flex items-center justify-center shrink-0 font-extrabold text-xs">
-                {currentUser?.initials ||
-                  (currentUser?.name
-                    ? currentUser.name
-                        .split(/\s+/)
-                        .filter(Boolean)
-                        .slice(0, 2)
-                        .map((part: string) => part[0]?.toUpperCase() || '')
-                        .join('')
-                    : 'LH')}
-              </div>
+              <UserAvatar
+                userId={currentUser?.id}
+                name={currentUser?.name}
+                initials={currentUser?.initials}
+                hasAvatar={userAvatarState.has_avatar}
+                avatarVersion={userAvatarState.avatar_updated_at}
+                size="md"
+              />
               <div className="min-w-0">
                 <div className="text-xs font-extrabold text-[#092342] truncate">
                   {currentUser?.name || currentUser?.email || ''}
@@ -1893,9 +1914,17 @@ export default function LiecWorkspacePage() {
             <button
               onClick={() => setShowProfileModal(true)}
               title={isEn ? 'View Profile & Session' : 'Voir mon profil'}
-              className="h-9 w-9 rounded-full bg-[#092342] text-white flex items-center justify-center hover:opacity-90 transition shrink-0 cursor-pointer shadow-xs"
+              data-testid="top-right-profile-button"
+              className="rounded-full hover:opacity-90 transition shrink-0 cursor-pointer shadow-xs"
             >
-              <User className="w-4 h-4" />
+              <UserAvatar
+                userId={currentUser?.id}
+                name={currentUser?.name}
+                initials={currentUser?.initials}
+                hasAvatar={userAvatarState.has_avatar}
+                avatarVersion={userAvatarState.avatar_updated_at}
+                size="md"
+              />
             </button>
           </div>
         </header>
@@ -2637,9 +2666,14 @@ export default function LiecWorkspacePage() {
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-elevated border border-slate-100 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 rounded-full bg-[#092342] text-white flex items-center justify-center font-extrabold text-xs">
-                  {currentUser?.initials || 'BM'}
-                </div>
+                <UserAvatar
+                  userId={currentUser?.id}
+                  name={currentUser?.name}
+                  initials={currentUser?.initials}
+                  hasAvatar={userAvatarState.has_avatar}
+                  avatarVersion={userAvatarState.avatar_updated_at}
+                  size="md"
+                />
                 <div>
                   <h3 className="text-sm font-extrabold text-[#092342]">
                     {currentUser?.name || 'Barthelemy MAPWABA NTORO'}
@@ -2649,12 +2683,25 @@ export default function LiecWorkspacePage() {
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setShowProfileModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="edit-profile-photo-button"
+                  onClick={() => {
+                    setShowProfileModal(false);
+                    setShowProfilePhotoModal(true);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#ccece2] bg-[#eefaf6] hover:bg-[#ddf5ec] text-[#0c685a] text-[11px] font-extrabold transition cursor-pointer"
+                >
+                  {isEn ? 'Edit Profile' : 'Modifier le profil'}
+                </button>
+                <button
+                  onClick={() => setShowProfileModal(false)}
+                  className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="space-y-3 text-xs">
@@ -2762,6 +2809,38 @@ export default function LiecWorkspacePage() {
             </div>
           </div>
         </div>
+      )}
+
+      {showProfilePhotoModal && (
+        <ProfilePhotoModal
+          open={showProfilePhotoModal}
+          onClose={() => setShowProfilePhotoModal(false)}
+          user={
+            currentUser
+              ? {
+                  id: currentUser.id,
+                  name: currentUser.name,
+                  email: currentUser.email,
+                  initials: currentUser.initials,
+                  has_avatar: userAvatarState.has_avatar,
+                  avatar_updated_at: userAvatarState.avatar_updated_at,
+                }
+              : null
+          }
+          lang={lang}
+          onAvatarUpdated={(next) => {
+            setUserAvatarState(next);
+            showToast(
+              next.has_avatar
+                ? isEn
+                  ? 'Profile photo updated.'
+                  : 'Photo de profil mise à jour.'
+                : isEn
+                ? 'Profile photo removed.'
+                : 'Photo de profil supprimée.'
+            );
+          }}
+        />
       )}
 
       {/* Session Inactivity Warning Modal (60s countdown) */}

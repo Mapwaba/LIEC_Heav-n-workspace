@@ -731,6 +731,8 @@ export async function initSchemaDDL(client: DBClient): Promise<void> {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS invitation_token VARCHAR(120);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS invitation_token_expires_at TIMESTAMP WITH TIME ZONE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE candidats ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE candidats ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
 
     CREATE TABLE IF NOT EXISTS password_resets (
       id SERIAL PRIMARY KEY,
