@@ -191,14 +191,18 @@ export async function POST(req: NextRequest) {
     await db.query(
       `INSERT INTO demandes (
         ref, initials, full_name, email, phone, country_code, country_name, flag, city,
-        program, budget_range, status, parent_full_name, parent_phone,
+        nationality, program, service_pole, target_cities, current_level,
+        budget_range, status, expected_start, application_year, submitted_at,
+        parent_full_name, parent_phone,
         graduation_year, current_activity, final_year_university,
         idempotency_key, intake_source, intake_submitted_at, created_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9,
-        $10, $11, 'Nouveau', $12, $13,
-        $14, $15, $16,
-        $17, 'public_website_prepa', NOW(), NOW()
+        $10, $11, 'LIEC - France Prépa', 'Lyon', 'Candidat en ligne',
+        $12, 'Nouveau', 'Rentrée 2027-2028', '2027–2028', NOW(),
+        $13, $14,
+        $15, $16, $17,
+        $18, 'public_website_prepa', NOW(), NOW()
       )`,
       [
         ref,
@@ -209,7 +213,8 @@ export async function POST(req: NextRequest) {
         countryCode,
         countryName,
         countryFlag,
-        city,
+        city || countryName,
+        countryName,
         program,
         budgetRange,
         parentFullName || null,
