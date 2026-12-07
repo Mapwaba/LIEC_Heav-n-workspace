@@ -8,7 +8,7 @@ import { ensurePublicIntakeSchema } from '@/lib/publicIntakeSchema';
 const MAX_REPLAY_WINDOW_SEC = 300; // 5 minutes
 
 function getPublicIntakeSecret(): string | null {
-  const secret = process.env.PUBLIC_INTAKE_SECRET?.trim();
+  const secret = process.env.PUBLICLIEC_INTAKE_SECRET?.trim();
   return secret && secret.length >= 24 ? secret : null;
 }
 
