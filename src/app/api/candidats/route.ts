@@ -850,6 +850,12 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === 'advance_jalon') {
+      if (cand.closure_status === 'CLOSED_COMPLETE' || cand.closure_status === 'CLOSED_INCOMPLETE') {
+        return NextResponse.json(
+          { error: 'Student record is closed. Authorised Admin reopening is required before making edits.' },
+          { status: 409, headers: corsHeaders() }
+        );
+      }
       const jalonNum = Number(body.jalonNum);
       const jalons = JSON.parse(cand.jalons_json || '[]').map((j: any) => {
         if (j.num < jalonNum) {
@@ -886,14 +892,20 @@ export async function PATCH(req: NextRequest) {
 
     // Phase 2A: Complete any milestone (including Milestone 4 -> 100%) with mandatory non-empty work note
     if (action === 'complete_jalon') {
+      if (cand.closure_status === 'CLOSED_COMPLETE' || cand.closure_status === 'CLOSED_INCOMPLETE') {
+        return NextResponse.json(
+          { error: 'Student record is closed. Authorised Admin reopening is required before making edits.' },
+          { status: 409, headers: corsHeaders() }
+        );
+      }
       const jalonNum = Number(body.jalonNum);
       const workNote = String(body.note || body.workNote || '').trim();
       if (!Number.isInteger(jalonNum) || jalonNum < 1 || jalonNum > 4) {
         return NextResponse.json({ error: 'Valid milestone number (1-4) is required.' }, { status: 400, headers: corsHeaders() });
       }
-      if (workNote.length < 3) {
+      if (workNote.length < 10) {
         return NextResponse.json(
-          { error: 'A mandatory non-empty work note is required before marking a milestone completed.' },
+          { error: 'A mandatory work note (minimum 10 characters) is required before marking a milestone completed.' },
           { status: 400, headers: corsHeaders() }
         );
       }
@@ -975,9 +987,9 @@ export async function PATCH(req: NextRequest) {
           { status: 400, headers: corsHeaders() }
         );
       }
-      if (closureNote.length < 5) {
+      if (closureNote.length < 10) {
         return NextResponse.json(
-          { error: 'A mandatory closure work note (minimum 5 characters) is required.' },
+          { error: 'A mandatory closure work note (minimum 10 characters) is required.' },
           { status: 400, headers: corsHeaders() }
         );
       }
@@ -1029,9 +1041,9 @@ export async function PATCH(req: NextRequest) {
         );
       }
       const reason = String(body.reason || '').trim();
-      if (reason.length < 5) {
+      if (reason.length < 10) {
         return NextResponse.json(
-          { error: 'A mandatory reopening reason (minimum 5 characters) is required.' },
+          { error: 'A mandatory reopening reason (minimum 10 characters) is required.' },
           { status: 400, headers: corsHeaders() }
         );
       }

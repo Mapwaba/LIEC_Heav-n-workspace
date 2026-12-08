@@ -2062,11 +2062,11 @@ export default function CandidatsScreen({
                                 ? `Enter mandatory work note to mark Milestone ${jalon.num} (${translateMilestoneTitle(jalon.title, true)}) as Completed:`
                                 : `Saisissez une note de travail obligatoire pour marquer le Jalon ${jalon.num} (${jalon.title}) comme Validé :`;
                               const note = window.prompt(promptMsg);
-                              if (!note || note.trim().length < 3) {
+                              if (!note || note.trim().length < 10) {
                                 onNotify(
                                   isEn
-                                    ? 'A non-empty work note (at least 3 characters) is required to complete a milestone.'
-                                    : 'Une note de travail obligatoire (au moins 3 caractères) est requise pour valider un jalon.'
+                                    ? 'A mandatory work note (minimum 10 characters) is required to complete a milestone.'
+                                    : 'Une note de travail obligatoire (minimum 10 caractères) est requise pour valider un jalon.'
                                 );
                                 return;
                               }

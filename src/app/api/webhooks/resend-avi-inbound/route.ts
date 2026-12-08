@@ -156,14 +156,55 @@ export async function POST(req: NextRequest) {
         [aviRef]
       );
       const conflict = evaluateDecisionConflict(parsedDecision, dosRes.rows?.[0]?.admin_decision);
+      const nextOperationalStatus =
+        parsedDecision === 'APPROVED'
+          ? 'Partner Approved'
+          : parsedDecision === 'REJECTED'
+          ? 'Partner Rejected'
+          : 'Additional Info Required';
       await db.query(
         `UPDATE avi_requests
          SET partner_decision = $1, partner_decision_at = NOW(), partner_decision_sender = $2,
-             decision_conflict = $3
-         WHERE ref = $4`,
-        [parsedDecision, senderEmail, conflict, aviRef]
+             decision_conflict = $3, status = $4
+         WHERE ref = $5`,
+        [parsedDecision, senderEmail, conflict, nextOperationalStatus, aviRef]
       );
     }
+
+    // Dedicated in-platform notification table for authorised staff (in addition to audit_logs)
+    await db
+      .query(
+        `CREATE TABLE IF NOT EXISTS avi_in_platform_notifications (
+          id SERIAL PRIMARY KEY,
+          avi_ref VARCHAR(64),
+          partner_id VARCHAR(32),
+          notification_type VARCHAR(48) NOT NULL,
+          title VARCHAR(200) NOT NULL,
+          message TEXT NOT NULL,
+          target_roles VARCHAR(120) DEFAULT 'Admin,Finance Officer,Secretary',
+          is_read BOOLEAN DEFAULT FALSE,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )`
+      )
+      .catch(() => {});
+
+    await db
+      .query(
+        `INSERT INTO avi_in_platform_notifications (avi_ref, partner_id, notification_type, title, message)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          aviRef || 'UNMATCHED',
+          matchedPartner || 'unknown',
+          processingStatus === 'applied' ? 'AVI_PARTNER_DECISION' : 'AVI_MANUAL_REVIEW_REQUIRED',
+          processingStatus === 'applied'
+            ? `AVI Partner Decision (${parsedDecision}) — ${aviRef}`
+            : `AVI Inbound Requires Manual Review — ${aviRef || 'Unmatched'}`,
+          processingStatus === 'applied'
+            ? `Verified partner (${matchedPartner}) submitted ${parsedDecision} for ${aviRef}.`
+            : reviewNotes,
+        ]
+      )
+      .catch(() => {});
 
     // In-platform staff notification via audit_logs
     await db
