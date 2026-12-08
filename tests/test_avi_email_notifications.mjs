@@ -3,6 +3,8 @@ import {
   buildPartnerAviEmail,
   buildLiecAdminAviEmail,
   resolveSafeAviRecipient,
+  shouldTriggerPartnerFallback,
+  AVI_PARTNER_ROUTING,
   LIEC_ADMIN_EMAIL,
 } from '../src/lib/aviEmailService.ts';
 
@@ -84,6 +86,7 @@ function run() {
   assert.ok(trustPartner.text.includes('Dear Sir Serge Benoit BEFOLO NKILI,'));
   assert.ok(trustPartner.text.includes('DEP-AVI-2025-902'));
   assert.ok(trustPartner.text.includes('Passport Copy — Verified'));
+  assert.ok(trustPartner.text.includes('Net Payable to TrustAVI EUR (Calculated): €7100.00'));
   assert.ok(!trustPartner.text.includes('LIEC Internal Commission'));
   assert.ok(!trustPartner.text.includes('€250.00'));
   assert.ok(!trustPartner.text.includes('noutatiemgyouri@yahoo.fr'));
@@ -110,7 +113,43 @@ function run() {
   assert.equal(safeRes.allowed, true);
   assert.equal(safeRes.actualRecipient, 'qa.preview.avi@test.liec.local');
 
-  console.log('ALL AVI EMAIL NOTIFICATION TESTS PASSED (5/5)');
+  // 6. TrustAVI sequential fallback rules (primary success -> NO fallback; definitive fail -> YES; uncertain -> NO)
+  assert.equal(AVI_PARTNER_ROUTING.trustavi.fallbackEmail, 'trustavi@yahoo.com');
+  assert.equal(AVI_PARTNER_ROUTING.yimmiline.fallbackEmail, undefined);
+  assert.equal(
+    shouldTriggerPartnerFallback('trustavi', {
+      notification_key: 'k', role: 'partner', intended_recipient: 'contact@trust-avi.com',
+      actual_recipient: 'contact@trust-avi.com', status: 'sent', definitive_failure: false,
+      resend_message_id: 're_1', error: null,
+    }),
+    false
+  );
+  assert.equal(
+    shouldTriggerPartnerFallback('trustavi', {
+      notification_key: 'k', role: 'partner', intended_recipient: 'contact@trust-avi.com',
+      actual_recipient: 'contact@trust-avi.com', status: 'failed', definitive_failure: true,
+      resend_message_id: null, error: 'Resend HTTP 422',
+    }),
+    true
+  );
+  assert.equal(
+    shouldTriggerPartnerFallback('trustavi', {
+      notification_key: 'k', role: 'partner', intended_recipient: 'contact@trust-avi.com',
+      actual_recipient: 'contact@trust-avi.com', status: 'uncertain', definitive_failure: false,
+      resend_message_id: null, error: 'Network timeout',
+    }),
+    false
+  );
+  assert.equal(
+    shouldTriggerPartnerFallback('yimmiline', {
+      notification_key: 'k', role: 'partner', intended_recipient: 'noutatiemgyouri@yahoo.fr',
+      actual_recipient: 'noutatiemgyouri@yahoo.fr', status: 'failed', definitive_failure: true,
+      resend_message_id: null, error: 'Resend HTTP 500',
+    }),
+    false
+  );
+
+  console.log('ALL AVI EMAIL NOTIFICATION TESTS PASSED (6/6)');
 }
 
 run();

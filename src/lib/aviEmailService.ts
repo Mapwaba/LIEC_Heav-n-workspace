@@ -8,12 +8,13 @@ export const LIEC_ADMIN_EMAIL = 'bmapwabantoro@liecconsulting.com';
 const PROTECTED_PROD_EMAILS = new Set([
   'noutatiemgyouri@yahoo.fr',
   'contact@trust-avi.com',
+  'trustavi@yahoo.com',
   'bmapwabantoro@liecconsulting.com',
 ]);
 
 export const AVI_PARTNER_ROUTING: Record<
   AviPartnerId,
-  { partnerName: string; email: string; salutation: string }
+  { partnerName: string; email: string; fallbackEmail?: string; salutation: string }
 > = {
   yimmiline: {
     partnerName: 'YIMMILINE',
@@ -23,6 +24,7 @@ export const AVI_PARTNER_ROUTING: Record<
   trustavi: {
     partnerName: 'TrustAVI SAS',
     email: 'contact@trust-avi.com',
+    fallbackEmail: 'trustavi@yahoo.com',
     salutation: 'Dear Sir Serge Benoit BEFOLO NKILI,',
   },
 };
@@ -78,7 +80,8 @@ export interface AviNotificationOutcome {
   role: AviNotificationRole;
   intended_recipient: string;
   actual_recipient: string | null;
-  status: 'sent' | 'failed' | 'blocked_preview' | 'duplicate_skipped';
+  status: 'sent' | 'failed' | 'uncertain' | 'blocked_preview' | 'duplicate_skipped';
+  definitive_failure?: boolean;
   resend_message_id: string | null;
   error: string | null;
 }
@@ -185,6 +188,9 @@ export function buildPartnerAviEmail(payload: AviEmailPayload): {
       : [
           `- Deposit Reference: ${valOrNotProvided(payload.deposit_reference)}`,
           `- Deposit Payment Date: ${valOrNotProvided(payload.deposit_payment_date)}`,
+          ...(payload.net_partner_eur != null
+            ? [`- Net Payable to TrustAVI EUR (Calculated): €${fmtNum(payload.net_partner_eur)}`]
+            : []),
         ]),
     '',
     '5. SUPPORTING DOCUMENTS INVENTORY (NO RAW ID ATTACHED)',
@@ -389,7 +395,27 @@ async function sendSingleOutboxNotification(
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data?.message || `Resend HTTP ${res.status}`);
+      // Definitive API rejection from Resend (4xx/5xx HTTP response)
+      const errMsg = sanitizeError(data?.message || `Resend HTTP ${res.status}`);
+      await db
+        .query(
+          `UPDATE avi_email_outbox
+           SET status = 'failed', attempts = attempts + 1, actual_recipient = $1,
+               last_error = $2, updated_at = NOW()
+           WHERE notification_key = $3`,
+          [safety.actualRecipient, errMsg, params.notificationKey]
+        )
+        .catch(() => {});
+      return {
+        notification_key: params.notificationKey,
+        role: params.role,
+        intended_recipient: params.intendedRecipient,
+        actual_recipient: safety.actualRecipient,
+        status: 'failed',
+        definitive_failure: true,
+        resend_message_id: null,
+        error: errMsg,
+      };
     }
     const messageId = typeof data?.id === 'string' ? data.id : null;
     await db
@@ -408,15 +434,17 @@ async function sendSingleOutboxNotification(
       intended_recipient: params.intendedRecipient,
       actual_recipient: safety.actualRecipient,
       status: 'sent',
+      definitive_failure: false,
       resend_message_id: messageId,
       error: null,
     };
   } catch (err) {
+    // Network/timeout exception: delivery outcome is UNCERTAIN — do NOT trigger fallback!
     const errMsg = sanitizeError(err);
     await db
       .query(
         `UPDATE avi_email_outbox
-         SET status = 'failed', attempts = attempts + 1, actual_recipient = $1,
+         SET status = 'uncertain', attempts = attempts + 1, actual_recipient = $1,
              last_error = $2, updated_at = NOW()
          WHERE notification_key = $3`,
         [safety.actualRecipient, errMsg, params.notificationKey]
@@ -427,7 +455,8 @@ async function sendSingleOutboxNotification(
       role: params.role,
       intended_recipient: params.intendedRecipient,
       actual_recipient: safety.actualRecipient,
-      status: 'failed',
+      status: 'uncertain',
+      definitive_failure: false,
       resend_message_id: null,
       error: errMsg,
     };
@@ -435,20 +464,38 @@ async function sendSingleOutboxNotification(
 }
 
 /**
- * Dispatches both separate outbox-tracked AVI notifications:
- * 1) Partner-facing email (zero LIEC internal commission leakage)
- * 2) LIEC administrative copy (complete financials)
+ * Pure decision helper: determines whether TrustAVI sequential fallback should be attempted.
+ * Fallback is allowed ONLY on a definitive primary failure (never on success or uncertain delivery).
+ */
+export function shouldTriggerPartnerFallback(
+  partnerId: AviPartnerId,
+  primaryOutcome: AviNotificationOutcome
+): boolean {
+  const routing = AVI_PARTNER_ROUTING[partnerId];
+  if (!routing.fallbackEmail) return false;
+  return primaryOutcome.status === 'failed' && primaryOutcome.definitive_failure === true;
+}
+
+/**
+ * Dispatches independent outbox-tracked AVI notifications:
+ * 1) Partner-facing email (with TrustAVI sequential fallback on definitive primary failure only)
+ * 2) LIEC administrative copy (always independent of partner delivery; complete financials)
  * Never throws or rolls back AVI dossier creation.
  */
 export async function dispatchAviEmailNotifications(
   db: DBClient,
   payload: AviEmailPayload
-): Promise<{ partner: AviNotificationOutcome; liec_admin: AviNotificationOutcome }> {
+): Promise<{
+  partner: AviNotificationOutcome;
+  partner_fallback?: AviNotificationOutcome | null;
+  liec_admin: AviNotificationOutcome;
+}> {
   const partnerMail = buildPartnerAviEmail(payload);
   const adminMail = buildLiecAdminAviEmail(payload);
+  const routing = AVI_PARTNER_ROUTING[payload.partner_id];
 
   const partnerOutcome = await sendSingleOutboxNotification(db, {
-    notificationKey: `${payload.ref}:partner:${payload.partner_id}`,
+    notificationKey: `${payload.ref}:partner:${payload.partner_id}:primary`,
     aviRef: payload.ref,
     partnerId: payload.partner_id,
     role: 'partner',
@@ -459,6 +506,22 @@ export async function dispatchAviEmailNotifications(
     html: partnerMail.html,
   });
 
+  let partnerFallbackOutcome: AviNotificationOutcome | null = null;
+  if (routing.fallbackEmail && shouldTriggerPartnerFallback(payload.partner_id, partnerOutcome)) {
+    partnerFallbackOutcome = await sendSingleOutboxNotification(db, {
+      notificationKey: `${payload.ref}:partner:${payload.partner_id}:fallback`,
+      aviRef: payload.ref,
+      partnerId: payload.partner_id,
+      role: 'partner',
+      intendedRecipient: routing.fallbackEmail,
+      replyTo: partnerMail.replyTo,
+      subject: partnerMail.subject,
+      text: partnerMail.text,
+      html: partnerMail.html,
+    });
+  }
+
+  // LIEC administrative copy is strictly independent of partner delivery outcome
   const adminOutcome = await sendSingleOutboxNotification(db, {
     notificationKey: `${payload.ref}:liec_admin`,
     aviRef: payload.ref,
@@ -471,5 +534,9 @@ export async function dispatchAviEmailNotifications(
     html: adminMail.html,
   });
 
-  return { partner: partnerOutcome, liec_admin: adminOutcome };
+  return {
+    partner: partnerOutcome,
+    partner_fallback: partnerFallbackOutcome,
+    liec_admin: adminOutcome,
+  };
 }
