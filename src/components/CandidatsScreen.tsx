@@ -2054,12 +2054,56 @@ export default function CandidatsScreen({
                     </div>
 
                     {isAuthorizedToEdit && (
-                      <button
-                        onClick={() => onAdvanceJalon(selectedCandidat.ref, jalon.num)}
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 whitespace-nowrap"
-                      >
-                        Set Active
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {jalon.tone !== 'done' && (
+                          <button
+                            onClick={async () => {
+                              const promptMsg = isEn
+                                ? `Enter mandatory work note to mark Milestone ${jalon.num} (${translateMilestoneTitle(jalon.title, true)}) as Completed:`
+                                : `Saisissez une note de travail obligatoire pour marquer le Jalon ${jalon.num} (${jalon.title}) comme Validé :`;
+                              const note = window.prompt(promptMsg);
+                              if (!note || note.trim().length < 3) {
+                                onNotify(
+                                  isEn
+                                    ? 'A non-empty work note (at least 3 characters) is required to complete a milestone.'
+                                    : 'Une note de travail obligatoire (au moins 3 caractères) est requise pour valider un jalon.'
+                                );
+                                return;
+                              }
+                              const res = await fetch('/api/candidats', {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  ref: selectedCandidat.ref,
+                                  action: 'complete_jalon',
+                                  jalonNum: jalon.num,
+                                  note: note.trim(),
+                                }),
+                              });
+                              if (res.ok) {
+                                onNotify(
+                                  isEn
+                                    ? `Milestone ${jalon.num} marked Completed with work note.`
+                                    : `Jalon ${jalon.num} validé avec note de travail.`
+                                );
+                                onRefresh?.();
+                              } else {
+                                const err = await res.json().catch(() => ({}));
+                                onNotify(err.error || (isEn ? 'Unable to complete milestone.' : 'Impossible de valider le jalon.'));
+                              }
+                            }}
+                            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 whitespace-nowrap cursor-pointer"
+                          >
+                            {isEn ? 'Complete Milestone' : 'Valider le Jalon'}
+                          </button>
+                        )}
+                        <button
+                          onClick={() => onAdvanceJalon(selectedCandidat.ref, jalon.num)}
+                          className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 whitespace-nowrap cursor-pointer"
+                        >
+                          {isEn ? 'Set Active' : 'Activer'}
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}

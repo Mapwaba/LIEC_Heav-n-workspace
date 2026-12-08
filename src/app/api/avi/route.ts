@@ -8,6 +8,7 @@ import {
   TrustAviChecklistItem,
 } from '@/lib/aviCommercialCatalog';
 import { dispatchAviEmailNotifications } from '@/lib/aviEmailService';
+import { ensureAviDualDecisionSchema, evaluateDecisionConflict } from '@/lib/aviInboundService';
 
 export async function GET(req: NextRequest) {
   const auth = await enforceRbac(req, 'avi', 'Query AVI Records');
@@ -455,6 +456,73 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json();
+
+    // Independent Admin AVI Decision Channel (does not overwrite or falsify partner_decision)
+    if (body.action === 'admin_decision') {
+      if (user.business_profile !== 'Admin') {
+        return NextResponse.json(
+          { error: 'Forbidden: Only authorised Admin users may record an administrative AVI decision.' },
+          { status: 403 }
+        );
+      }
+      const targetRef = String(body.ref || '').trim();
+      const decision = String(body.decision || '').trim().toUpperCase();
+      const note = String(body.note || '').trim();
+
+      if (!targetRef) {
+        return NextResponse.json({ error: 'AVI reference (ref) is required.' }, { status: 400 });
+      }
+      if (decision !== 'ADMIN_APPROVED' && decision !== 'ADMIN_REJECTED') {
+        return NextResponse.json(
+          { error: 'Decision must be ADMIN_APPROVED or ADMIN_REJECTED.' },
+          { status: 400 }
+        );
+      }
+      if (note.length < 10) {
+        return NextResponse.json(
+          { error: 'A mandatory administrative work note (minimum 10 characters) is required.' },
+          { status: 400 }
+        );
+      }
+
+      await ensureAviDualDecisionSchema(db);
+      const existingRes = await db.query<{ ref: string; partner_decision: string | null }>(
+        'SELECT ref, partner_decision FROM avi_requests WHERE ref = $1',
+        [targetRef]
+      );
+      if (!existingRes.rows || existingRes.rows.length === 0) {
+        return NextResponse.json({ error: 'AVI record not found' }, { status: 404 });
+      }
+
+      const conflict = evaluateDecisionConflict(existingRes.rows[0].partner_decision, decision);
+      const actor = `${user.name} (${user.business_profile})`;
+
+      await db.query(
+        `UPDATE avi_requests
+         SET admin_decision = $1,
+             admin_decision_by = $2,
+             admin_decision_at = NOW(),
+             admin_decision_note = $3,
+             decision_conflict = $4
+         WHERE ref = $5`,
+        [decision, actor, note, conflict, targetRef]
+      );
+
+      await db.query(
+        `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
+         VALUES ($1, 'AVI_ADMIN_DECISION', $2, 'SUCCESS', $3)`,
+        [actor, targetRef, `Administrative decision: ${decision}. Note: ${note}${conflict ? ' [CONFLICT WITH PARTNER DECISION]' : ''}`]
+      );
+
+      return NextResponse.json({
+        ok: true,
+        ref: targetRef,
+        admin_decision: decision,
+        admin_decision_by: actor,
+        decision_conflict: conflict,
+      });
+    }
+
     const { ref, item_id, status, notes } = body;
 
     if (!ref || !item_id || !status) {
