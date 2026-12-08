@@ -57,6 +57,7 @@ import { usePersistentUrlParam } from '@/lib/urlFilterState';
 import { GuidedTour } from '@/components/GuidedTour';
 import UserAvatar from '@/components/UserAvatar';
 import ProfilePhotoModal from '@/components/ProfilePhotoModal';
+import PublicPortalIntakeScreen from '@/components/PublicPortalIntakeScreen';
 
 type NavTab =
   | 'overview'
@@ -2116,8 +2117,11 @@ export default function LiecWorkspacePage() {
               )}
 
               {activeTab === 'contenus' && (
-                <PublicSiteIntakeScreen
-                  onSubmitWebForm={handleCreateDemande}
+                <PublicPortalIntakeScreen
+                  onOpenDemande={(ref) => {
+                    setSelectedDemandeRef(ref);
+                    setActiveTab('demandes');
+                  }}
                   onNavigate={(tab) => setActiveTab(tab as NavTab)}
                   lang={lang}
                 />
