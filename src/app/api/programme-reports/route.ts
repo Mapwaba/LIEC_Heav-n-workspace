@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { authenticateServerRequest, canAccessProgrammeReports } from '@/lib/rbac';
 import { computeRetentionStatus } from '../retention/route';
+import {
+  evaluateMilestoneAtCutoff,
+  evaluateClosureAtCutoff,
+  computeClosureCounts,
+} from '@/lib/programmeReportHelpers';
 
 function corsHeaders() {
   return {
@@ -45,6 +50,8 @@ export interface CandidateJourney {
   documents_purged: boolean;
   retention_status: string;
   retention_deadline?: string | null;
+  closure_status?: 'CLOSED_COMPLETE' | 'CLOSED_INCOMPLETE' | null;
+  closed_at?: string | null;
   // Milestones
   jalons: any[];
   // Chronological Events
@@ -238,13 +245,18 @@ export async function GET(req: NextRequest) {
           break;
       }
 
-      // Milestones & History
+      // Milestones & History (cutoff-safe evaluation; never invents legacy completion dates)
       let jalons: any[] = [];
       try {
-        jalons = JSON.parse(row.jalons_json || '[]');
+        const rawJalons = JSON.parse(row.jalons_json || '[]');
+        jalons = Array.isArray(rawJalons)
+          ? rawJalons.map((j: any) => evaluateMilestoneAtCutoff(j, mode, cutoffDate))
+          : [];
       } catch {
         jalons = [];
       }
+
+      const effectiveClosure = evaluateClosureAtCutoff(row.closure_status, row.closed_at, mode, cutoffDate);
 
       let timeline: any[] = [];
       try {
@@ -290,6 +302,8 @@ export async function GET(req: NextRequest) {
         documents_purged: !!row.documents_purged,
         retention_status: retention.statusLabel,
         retention_deadline: retention.deadline,
+        closure_status: effectiveClosure,
+        closed_at: effectiveClosure ? (row.closed_at || null) : null,
         jalons,
         timeline,
       });
@@ -309,21 +323,12 @@ export async function GET(req: NextRequest) {
         ? Math.round((admissionsAdmitted / (admissionTotalEvaluated + admissionsPending)) * 1000) / 10
         : (totalCandidates > 0 ? Math.round((admissionsAdmitted / totalCandidates) * 1000) / 10 : 0);
 
-    // Phase 2D: Cutoff-respecting closure counts (records closed AFTER cutoff_date remain Active as of cutoff)
-    const cutoffTs = cutoffDateStr ? new Date(cutoffDateStr).getTime() : null;
-    let activeStudentsCount = 0;
-    let closedCompleteCount = 0;
-    let closedIncompleteCount = 0;
-    for (const c of studentJourneys as any[]) {
-      const closedAtTs = c.closed_at ? new Date(c.closed_at).getTime() : null;
-      const closedAsOfCutoff =
-        c.closure_status && (!cutoffTs || !closedAtTs || closedAtTs <= cutoffTs)
-          ? c.closure_status
-          : null;
-      if (closedAsOfCutoff === 'CLOSED_COMPLETE') closedCompleteCount++;
-      else if (closedAsOfCutoff === 'CLOSED_INCOMPLETE') closedIncompleteCount++;
-      else activeStudentsCount++;
-    }
+    // Phase 2D: Cutoff-respecting closure counts directly from source matchingCandidates
+    const {
+      active_students_count: activeStudentsCount,
+      closed_complete_count: closedCompleteCount,
+      closed_incomplete_count: closedIncompleteCount,
+    } = computeClosureCounts(matchingCandidates, mode, cutoffDate);
 
     const summary: ProgrammeReportSummary = {
       intake_year: intakeYear,
