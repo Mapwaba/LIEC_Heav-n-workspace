@@ -25,5 +25,25 @@ export async function ensurePublicIntakeSchema(db: DBClient): Promise<void> {
     .query(`CREATE INDEX IF NOT EXISTS idx_demandes_intake_source ON demandes (intake_source)`)
     .catch(() => {});
 
+  // Additive Workstream A bilingual & English-normalisation columns (original columns untouched)
+  await db
+    .query(`ALTER TABLE demandes ADD COLUMN IF NOT EXISTS intake_original_language VARCHAR(16)`)
+    .catch(() => {});
+  await db
+    .query(`ALTER TABLE demandes ADD COLUMN IF NOT EXISTS intake_english_translations_json JSONB`)
+    .catch(() => {});
+  await db
+    .query(`ALTER TABLE demandes ADD COLUMN IF NOT EXISTS intake_translation_status VARCHAR(32)`)
+    .catch(() => {});
+  await db
+    .query(`ALTER TABLE demandes ADD COLUMN IF NOT EXISTS intake_translation_source_hash VARCHAR(64)`)
+    .catch(() => {});
+  await db
+    .query(`ALTER TABLE demandes ADD COLUMN IF NOT EXISTS intake_translated_at TIMESTAMPTZ`)
+    .catch(() => {});
+  await db
+    .query(`ALTER TABLE demandes ADD COLUMN IF NOT EXISTS intake_translation_error TEXT`)
+    .catch(() => {});
+
   publicIntakeSchemaEnsured = true;
 }

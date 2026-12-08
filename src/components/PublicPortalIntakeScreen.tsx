@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Globe, RefreshCw, ArrowRight, Clock, User, Phone, Mail, GraduationCap, ShieldCheck } from 'lucide-react';
+import { Globe, RefreshCw, ArrowRight, Clock, User, Phone, Mail, GraduationCap, ShieldCheck, Languages } from 'lucide-react';
+import { getApplicationStatusLabel } from '@/lib/statusLabels';
 
 interface PublicIntakeItem {
   id: number;
@@ -21,6 +22,12 @@ interface PublicIntakeItem {
   intake_source?: string;
   intake_submitted_at?: string | null;
   created_at?: string | null;
+  current_activity?: string | null;
+  intake_original_language?: string | null;
+  intake_english_translations_json?: Record<string, string> | null;
+  intake_translation_status?: 'completed' | 'not_needed' | 'pending' | 'failed' | null;
+  intake_translated_at?: string | null;
+  intake_translation_error?: string | null;
 }
 
 interface PublicPortalIntakeScreenProps {
@@ -38,6 +45,11 @@ export default function PublicPortalIntakeScreen({
   const [submissions, setSubmissions] = useState<PublicIntakeItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [expandedOriginalRefs, setExpandedOriginalRefs] = useState<Record<string, boolean>>({});
+
+  const toggleOriginal = (ref: string) => {
+    setExpandedOriginalRefs((prev) => ({ ...prev, [ref]: !prev[ref] }));
+  };
 
   const loadSubmissions = useCallback(async () => {
     setLoading(true);
@@ -166,8 +178,18 @@ export default function PublicPortalIntakeScreen({
                         {isEn ? 'Public Website' : 'Site Public'}
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
-                        {item.status || 'Nouveau'}
+                        {getApplicationStatusLabel(item.status, lang)}
                       </span>
+                      {item.intake_translation_status === 'pending' && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                          {isEn ? 'Translation pending' : 'Traduction en attente'}
+                        </span>
+                      )}
+                      {item.intake_translation_status === 'failed' && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
+                          {isEn ? 'Translation unavailable' : 'Traduction indisponible'}
+                        </span>
+                      )}
                       {submittedDate && (
                         <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
                           <Clock className="w-3 h-3" />
@@ -197,8 +219,64 @@ export default function PublicPortalIntakeScreen({
 
                     <div className="inline-flex items-center gap-1.5 text-xs text-slate-500">
                       <GraduationCap className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                      <span className="truncate">{item.program}</span>
+                      <span className="truncate">
+                        {isEn && item.intake_english_translations_json?.program
+                          ? item.intake_english_translations_json.program
+                          : item.program}
+                      </span>
                     </div>
+
+                    {(item.intake_english_translations_json?.current_activity ||
+                      item.intake_english_translations_json?.budget_range ||
+                      item.intake_english_translations_json?.program) && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleOriginal(item.ref)}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0c685a] hover:underline cursor-pointer"
+                        >
+                          <Languages className="w-3 h-3" />
+                          <span>
+                            {expandedOriginalRefs[item.ref]
+                              ? isEn
+                                ? 'Hide original submission'
+                                : 'Masquer la version anglaise'
+                              : isEn
+                                ? `View original (${(item.intake_original_language || 'FR').toUpperCase()})`
+                                : 'Voir la traduction anglaise (EN)'}
+                          </span>
+                        </button>
+                        {expandedOriginalRefs[item.ref] && (
+                          <div className="mt-1.5 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600 space-y-0.5">
+                            <p className="font-bold text-slate-700">
+                              {isEn
+                                ? `Original applicant text (${(item.intake_original_language || 'FR').toUpperCase()}):`
+                                : 'English normalised version (EN):'}
+                            </p>
+                            <p>
+                              <span className="font-semibold">{isEn ? 'Programme:' : 'Programme (EN):'}</span>{' '}
+                              {isEn ? item.program : item.intake_english_translations_json?.program || item.program}
+                            </p>
+                            {(item.current_activity || item.intake_english_translations_json?.current_activity) && (
+                              <p>
+                                <span className="font-semibold">{isEn ? 'Activity:' : 'Activité (EN):'}</span>{' '}
+                                {isEn
+                                  ? item.current_activity
+                                  : item.intake_english_translations_json?.current_activity || item.current_activity}
+                              </p>
+                            )}
+                            {(item.budget_range || item.intake_english_translations_json?.budget_range) && (
+                              <p>
+                                <span className="font-semibold">{isEn ? 'Budget:' : 'Budget (EN):'}</span>{' '}
+                                {isEn
+                                  ? item.budget_range
+                                  : item.intake_english_translations_json?.budget_range || item.budget_range}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">

@@ -4,6 +4,7 @@ import { getDb } from '@/lib/db';
 import { allocateDemandeRef } from '@/lib/referenceAllocator';
 import { authenticateServerRequest, evaluateModuleAccess } from '@/lib/rbac';
 import { ensurePublicIntakeSchema } from '@/lib/publicIntakeSchema';
+import { normalizeIntakeToEnglish } from '@/lib/intakeTranslator';
 
 const MAX_REPLAY_WINDOW_SEC = 300; // 5 minutes
 
@@ -79,9 +80,13 @@ export async function GET(req: NextRequest) {
       `SELECT id, ref, full_name, email, phone, country_name, flag AS country_flag, city,
               program, budget_range, status, adviser AS assigned_to, parent_full_name, parent_phone,
               graduation_year, current_activity, final_year_university,
-              intake_source, intake_submitted_at, created_at
+              intake_source, intake_submitted_at, created_at,
+              intake_original_language, intake_english_translations_json,
+              intake_translation_status, intake_translated_at, intake_translation_error
        FROM demandes
        WHERE intake_source = 'public_website_prepa'
+         AND COALESCE(is_archived, FALSE) = FALSE
+         AND COALESCE(status, '') NOT IN ('Archived', 'Archivé')
        ORDER BY COALESCE(intake_submitted_at, created_at) DESC
        LIMIT 200`
     );
@@ -233,6 +238,36 @@ export async function POST(req: NextRequest) {
         [ref, `Channel A online submission persisted (${countryName} • ${program}). No automatic applicant email sent.`]
       )
       .catch(() => {});
+
+    // Best-effort free English normalisation (original columns remain untouched; never blocks or fails intake)
+    try {
+      const tr = await normalizeIntakeToEnglish({
+        current_activity: currentActivity || null,
+        budget_range: budgetRange || null,
+        program,
+      });
+      await db.query(
+        `UPDATE demandes SET
+           intake_original_language = $1,
+           intake_english_translations_json = $2::jsonb,
+           intake_translation_status = $3,
+           intake_translation_source_hash = $4,
+           intake_translated_at = $5,
+           intake_translation_error = $6
+         WHERE ref = $7`,
+        [
+          tr.original_language,
+          tr.english_translations ? JSON.stringify(tr.english_translations) : null,
+          tr.translation_status,
+          tr.source_hash,
+          tr.translated_at,
+          tr.translation_error,
+          ref,
+        ]
+      );
+    } catch {
+      // Non-fatal: original application is already committed
+    }
 
     return NextResponse.json(
       {
