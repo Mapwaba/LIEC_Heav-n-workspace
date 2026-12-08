@@ -2021,6 +2021,97 @@ export default function CandidatsScreen({
           {/* TAB 2: MILESTONES (Existing Jalons View) */}
           {activeSubTab === 2 && (
             <div className="p-6 space-y-4">
+              {/* Phase 2C: Non-Destructive Student Record Closure Controls */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs">
+                  <span className="font-bold text-slate-700">
+                    {isEn ? 'Record Lifecycle Status: ' : 'Statut du dossier : '}
+                  </span>
+                  {selectedCandidat.closure_status ? (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-extrabold text-[11px]">
+                      {selectedCandidat.closure_status === 'CLOSED_COMPLETE'
+                        ? isEn ? 'Closed Complete' : 'Clôturé Complet'
+                        : isEn ? 'Closed Incomplete' : 'Clôturé Incomplet'}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-[11px]">
+                      {isEn ? 'Active' : 'Actif'}
+                    </span>
+                  )}
+                </div>
+                {isAuthorizedToEdit && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!selectedCandidat.closure_status ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(isEn ? 'Confirm closing this student record as Closed Complete? Linked records and history are preserved.' : 'Confirmer la clôture du dossier en Clôturé Complet ?')) return;
+                            const note = window.prompt(isEn ? 'Enter mandatory closure note (min 10 chars):' : 'Note de clôture obligatoire (min 10 car.) :');
+                            if (!note || note.trim().length < 10) {
+                              onNotify(isEn ? 'A mandatory closure note (minimum 10 characters) is required.' : 'Une note de clôture obligatoire (minimum 10 caractères) est requise.');
+                              return;
+                            }
+                            const res = await fetch('/api/candidats', {
+                              method: 'PATCH',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_COMPLETE', note: note.trim() }),
+                            });
+                            if (res.ok) { onNotify(isEn ? 'Student record closed as Closed Complete.' : 'Dossier clôturé (Complet).'); onRefresh?.(); }
+                            else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Closure failed.'); }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#092342] hover:bg-[#12365a] text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          {isEn ? 'Close Complete' : 'Clôturer Complet'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(isEn ? 'Confirm closing this student record as Closed Incomplete? Linked records and history are preserved.' : 'Confirmer la clôture du dossier en Clôturé Incomplet ?')) return;
+                            const note = window.prompt(isEn ? 'Enter mandatory closure note (min 10 chars):' : 'Note de clôture obligatoire (min 10 car.) :');
+                            if (!note || note.trim().length < 10) {
+                              onNotify(isEn ? 'A mandatory closure note (minimum 10 characters) is required.' : 'Une note de clôture obligatoire (minimum 10 caractères) est requise.');
+                              return;
+                            }
+                            const res = await fetch('/api/candidats', {
+                              method: 'PATCH',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_INCOMPLETE', note: note.trim() }),
+                            });
+                            if (res.ok) { onNotify(isEn ? 'Student record closed as Closed Incomplete.' : 'Dossier clôturé (Incomplet).'); onRefresh?.(); }
+                            else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Closure failed.'); }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          {isEn ? 'Close Incomplete' : 'Clôturer Incomplet'}
+                        </button>
+                      </>
+                    ) : currentRole === 'admin' ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(isEn ? 'Confirm reopening this closed student record?' : 'Confirmer la réouverture de ce dossier clôturé ?')) return;
+                          const reason = window.prompt(isEn ? 'Enter mandatory Admin reopening reason (min 10 chars):' : 'Motif de réouverture Admin obligatoire (min 10 car.) :');
+                          if (!reason || reason.trim().length < 10) {
+                            onNotify(isEn ? 'A mandatory reopening reason (minimum 10 characters) is required.' : 'Un motif de réouverture obligatoire (minimum 10 caractères) est requis.');
+                            return;
+                          }
+                          const res = await fetch('/api/candidats', {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ ref: selectedCandidat.ref, action: 'reopen_student', reason: reason.trim() }),
+                          });
+                          if (res.ok) { onNotify(isEn ? 'Student record reopened.' : 'Dossier réouvert.'); onRefresh?.(); }
+                          else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Reopen failed.'); }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        {isEn ? 'Reopen Record (Admin)' : 'Réouvrir le dossier (Admin)'}
+                      </button>
+                    ) : null}
+                  </div>
+                )}
+              </div>
               <h3 className="font-bold text-slate-900 text-sm mb-2">{isEn ? "Academic & Consular Milestones" : "Jalons Académiques & Consulaires"}</h3>
               <div className="space-y-3">
                 {selectedCandidat.jalons?.map((jalon: any) => (

@@ -84,6 +84,10 @@ export interface ProgrammeReportSummary {
   retention_active_count: number;
   retention_due_count: number;
   retention_review_count: number;
+  // Phase 2D: Closure reconciliation (as of cutoff_date)
+  active_students_count?: number;
+  closed_complete_count?: number;
+  closed_incomplete_count?: number;
 }
 
 export async function GET(req: NextRequest) {
@@ -305,6 +309,22 @@ export async function GET(req: NextRequest) {
         ? Math.round((admissionsAdmitted / (admissionTotalEvaluated + admissionsPending)) * 1000) / 10
         : (totalCandidates > 0 ? Math.round((admissionsAdmitted / totalCandidates) * 1000) / 10 : 0);
 
+    // Phase 2D: Cutoff-respecting closure counts (records closed AFTER cutoff_date remain Active as of cutoff)
+    const cutoffTs = cutoffDateStr ? new Date(cutoffDateStr).getTime() : null;
+    let activeStudentsCount = 0;
+    let closedCompleteCount = 0;
+    let closedIncompleteCount = 0;
+    for (const c of studentJourneys as any[]) {
+      const closedAtTs = c.closed_at ? new Date(c.closed_at).getTime() : null;
+      const closedAsOfCutoff =
+        c.closure_status && (!cutoffTs || !closedAtTs || closedAtTs <= cutoffTs)
+          ? c.closure_status
+          : null;
+      if (closedAsOfCutoff === 'CLOSED_COMPLETE') closedCompleteCount++;
+      else if (closedAsOfCutoff === 'CLOSED_INCOMPLETE') closedIncompleteCount++;
+      else activeStudentsCount++;
+    }
+
     const summary: ProgrammeReportSummary = {
       intake_year: intakeYear,
       mode,
@@ -330,6 +350,9 @@ export async function GET(req: NextRequest) {
       retention_active_count: retentionActiveCount,
       retention_due_count: retentionDueCount,
       retention_review_count: retentionReviewCount,
+      active_students_count: activeStudentsCount,
+      closed_complete_count: closedCompleteCount,
+      closed_incomplete_count: closedIncompleteCount,
     };
 
     return NextResponse.json(
