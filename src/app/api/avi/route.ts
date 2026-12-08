@@ -7,6 +7,7 @@ import {
   validateTrustAviChecklist,
   TrustAviChecklistItem,
 } from '@/lib/aviCommercialCatalog';
+import { dispatchAviEmailNotifications } from '@/lib/aviEmailService';
 
 export async function GET(req: NextRequest) {
   const auth = await enforceRbac(req, 'avi', 'Query AVI Records');
@@ -224,12 +225,54 @@ export async function POST(req: NextRequest) {
         ]
       );
 
+      const emailNotifications = await dispatchAviEmailNotifications(db, {
+        ref,
+        submittedAt: new Date().toISOString(),
+        partner_id: 'trustavi',
+        offer_key: offerKey,
+        offer_name: offerMeta.offer_name,
+        offer_version: 'v1',
+        status: 'Partner Review',
+        responsible_staff: snapshot.responsible_staff || `${user.name} (${user.business_profile})`,
+        parent_name: parentName,
+        phone: parentPhone,
+        email: body.email || 'parent@example.com',
+        country: body.country || 'RDC',
+        town: body.town || 'Kinshasa',
+        nationality: body.nationality || 'Congolaise',
+        occupation: body.occupation || 'Cadre',
+        physical_address: body.physical_address || 'Kinshasa',
+        other_guarantor: true,
+        guarantor_details: body.guarantor_details || 'Caution bancaire / Garant RDC vérifié',
+        student_name: studentName,
+        student_program: studentProgram,
+        expected_start: body.expected_start || '2025-09',
+        student_id_doc: passportId,
+        files_count: 8,
+        supporting_docs:
+          'TrustAVI 8-Document Dossier (Accord préalable, Passeport, CNI, Contact étudiant, ID garant, Contact garant)',
+        principal_eur: offerMeta.parent_deposit_eur,
+        principal_usd: offerMeta.parent_deposit_eur * 1.087,
+        principal_xaf: offerMeta.parent_deposit_eur * 655.957,
+        usd_eur_rate: 0.92,
+        usd_xaf_rate: 603.48,
+        interest_rate: 0,
+        duration_months: 12,
+        total_interest_eur: 0,
+        liec_commission_eur: offerMeta.liec_commission_eur,
+        net_partner_eur: offerMeta.net_payable_to_trustavi_eur,
+        deposit_reference: snapshot.deposit_reference,
+        deposit_payment_date: snapshot.deposit_payment_date,
+        trustavi_checklist: checklistItems,
+      }).catch(() => null);
+
       return NextResponse.json({
         success: true,
         ref,
         partner: 'TrustAVI SAS',
         offer: offerMeta.offer_name,
         snapshot,
+        email_notifications: emailNotifications,
         message: `Dossier TrustAVI ${ref} enregistré avec succès.`,
       });
     }
@@ -353,11 +396,50 @@ export async function POST(req: NextRequest) {
       ]
     ).catch(() => {});
 
+    const emailNotifications = await dispatchAviEmailNotifications(db, {
+      ref,
+      submittedAt: yimmilineSnapshot.snapshot_timestamp,
+      partner_id: 'yimmiline',
+      offer_key: offerKey,
+      offer_name: offerMeta.name,
+      offer_version: 'v1',
+      status: 'Partner Review',
+      responsible_staff: `${user.name} (${user.business_profile})`,
+      parent_name: parentName,
+      phone: parentPhone,
+      email: body.email || 'parent@example.com',
+      country: body.country || body.country_name || 'RDC',
+      town: body.town || body.city || 'Kinshasa',
+      nationality: body.nationality || 'Congolaise',
+      occupation: body.occupation || body.profession || 'Cadre',
+      physical_address: body.physical_address || body.residential_address || 'Kinshasa',
+      other_guarantor: body.other_guarantor ?? body.has_france_guarantor ?? true,
+      guarantor_details: body.guarantor_details || 'Caution bancaire France vérifiée',
+      student_name: studentName,
+      student_program: studentProgram,
+      expected_start: body.expected_start || body.session_date || '2025-09',
+      student_id_doc: passportId,
+      files_count: Number(body.files_count) || 3,
+      supporting_docs:
+        body.supporting_docs || body.documents_submitted || 'Passeport, Attestation hébergement, Fiches de paie',
+      principal_eur: principalEur,
+      principal_usd: principalUsd,
+      principal_xaf: principalXaf,
+      usd_eur_rate: usdEurRate,
+      usd_xaf_rate: usdXafRate,
+      interest_rate: offerMeta.rate,
+      duration_months: offerMeta.months,
+      total_interest_eur: totalInterestEur,
+      liec_commission_eur: liecRetainedEur,
+      net_partner_eur: yimmilineSnapshot.net_partner_interest_eur,
+    }).catch(() => null);
+
     return NextResponse.json({
       success: true,
       ref,
       partner: 'YIMMILINE',
       snapshot: yimmilineSnapshot,
+      email_notifications: emailNotifications,
       message: `Demande AVI ${ref} enregistrée avec succès.`,
     });
   } catch (error: any) {
