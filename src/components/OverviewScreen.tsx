@@ -925,11 +925,15 @@ export default function OverviewScreen({
         </div>
       </div>
 
-      {/* 6 KPI Stat Cards Row */}
+      {/* 6 KPI Stat Cards Row (Actionable Dashboard Shortcuts) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
         {/* Stat 1: Total Received */}
-        <div className="rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between">
-          <div className="flex items-center justify-between text-slate-400">
+        <button
+          type="button"
+          onClick={() => onNavigate('demandes')}
+          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#0c685a] hover:shadow-md transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               Applications
             </span>
@@ -941,11 +945,15 @@ export default function OverviewScreen({
               {newDemandesCount} new received
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Stat 2: Prospects CRM */}
-        <div className="rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between">
-          <div className="flex items-center justify-between text-slate-400">
+        <button
+          type="button"
+          onClick={() => onNavigate('prospects')}
+          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#0284c7] hover:shadow-md transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               Prospects
             </span>
@@ -957,11 +965,15 @@ export default function OverviewScreen({
               In active pipeline
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Stat 3: Enrolled Candidates */}
-        <div className="rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between">
-          <div className="flex items-center justify-between text-slate-400">
+        <button
+          type="button"
+          onClick={() => onNavigate('candidats')}
+          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#10b981] hover:shadow-md transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               Candidates
             </span>
@@ -973,11 +985,15 @@ export default function OverviewScreen({
               CF Tracked files
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Stat 4: PREPA Enrolled */}
-        <div className="rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between">
-          <div className="flex items-center justify-between text-slate-400">
+        <button
+          type="button"
+          onClick={() => onNavigate('prepa')}
+          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#f4be37] hover:shadow-md transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               PREPA
             </span>
@@ -989,11 +1005,15 @@ export default function OverviewScreen({
               Active scholars
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Stat 5: Blocked Account AVI */}
-        <div className="rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between">
-          <div className="flex items-center justify-between text-slate-400">
+        <button
+          type="button"
+          onClick={() => onNavigate('services')}
+          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-slate-500 hover:shadow-md transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               AVI Desk
             </span>
@@ -1002,14 +1022,18 @@ export default function OverviewScreen({
           <div className="mt-2">
             <div className="text-2xl font-bold tracking-tight text-[#092342]">{intakeFilteredAvi.length}</div>
             <p className="text-[11px] font-semibold text-slate-600 mt-0.5">
-              YIMMILINE files
+              AVI dossiers
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Stat 6: Urgent Tasks */}
-        <div className="rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between">
-          <div className="flex items-center justify-between text-slate-400">
+        <button
+          type="button"
+          onClick={() => onNavigate('tasks')}
+          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-red-500 hover:shadow-md transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               Action Queue
             </span>
@@ -1021,7 +1045,7 @@ export default function OverviewScreen({
               Pending reviews
             </p>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Main Grid: Left Trend Chart + Right Interactive Donut Chart */}

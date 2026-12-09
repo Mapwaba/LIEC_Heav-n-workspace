@@ -34,7 +34,51 @@ export async function GET(req: NextRequest) {
     );
 
     const readIds = res.rows.map((r: any) => r.notification_id);
-    return NextResponse.json({ readIds, count: readIds.length, userEmail: effectiveEmail });
+
+    // Phase 2B: Expose role-scoped AVI inbound notifications (Admin, Finance Officer, Secretary)
+    let aviNotifications: Array<{
+      id: string;
+      avi_ref: string;
+      partner_id: string;
+      notification_type: string;
+      title: string;
+      message: string;
+      is_manual_review: boolean;
+      created_at: string;
+      read: boolean;
+    }> = [];
+    const allowedAviProfiles = ['Admin', 'Finance Officer', 'Secretary'];
+    if (allowedAviProfiles.includes(auth.user.business_profile || '')) {
+      const aviRes = await db
+        .query(
+          `SELECT id, avi_ref, partner_id, notification_type, title, message, created_at
+           FROM avi_in_platform_notifications
+           ORDER BY created_at DESC
+           LIMIT 50`
+        )
+        .catch(() => ({ rows: [] as any[] }));
+      aviNotifications = (aviRes.rows || []).map((row: any) => {
+        const nid = `avi-notif-${row.id}`;
+        return {
+          id: nid,
+          avi_ref: row.avi_ref,
+          partner_id: row.partner_id,
+          notification_type: row.notification_type,
+          title: row.title,
+          message: row.message,
+          is_manual_review: row.notification_type === 'AVI_MANUAL_REVIEW_REQUIRED',
+          created_at: row.created_at,
+          read: readIds.includes(nid),
+        };
+      });
+    }
+
+    return NextResponse.json({
+      readIds,
+      count: readIds.length,
+      userEmail: effectiveEmail,
+      aviNotifications,
+    });
   } catch (error: any) {
     return NextResponse.json({ error: error?.message }, { status: 500 });
   }

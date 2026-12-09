@@ -2282,7 +2282,102 @@ export function ServicesAviScreen({
                             TrustAVI
                           </span>
                         )}
+                        {req.partner_decision && (
+                          <span className="rounded bg-sky-100 text-sky-800 px-1.5 py-0.5 text-[9px] font-extrabold">
+                            {isEn ? `Partner: ${req.partner_decision}` : `Partenaire : ${req.partner_decision}`}
+                          </span>
+                        )}
+                        {req.admin_decision && (
+                          <span className="rounded bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[9px] font-extrabold">
+                            {isEn ? `Admin: ${req.admin_decision}` : `Admin : ${req.admin_decision}`}
+                          </span>
+                        )}
+                        {req.decision_conflict && (
+                          <span className="rounded bg-rose-100 text-rose-800 px-1.5 py-0.5 text-[9px] font-extrabold">
+                            {isEn ? 'Decision Conflict' : 'Conflit de décision'}
+                          </span>
+                        )}
                       </div>
+                      {currentRole === 'admin' && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const note = window.prompt(
+                                isEn
+                                  ? `Enter mandatory Admin approval work note for ${req.ref} (min 10 chars):`
+                                  : `Note de travail Admin obligatoire pour approuver ${req.ref} (min 10 car.) :`
+                              );
+                              if (!note || note.trim().length < 10) {
+                                onNotify(
+                                  isEn
+                                    ? 'A mandatory administrative work note (minimum 10 characters) is required.'
+                                    : 'Une note de travail administrative obligatoire (minimum 10 caractères) est requise.'
+                                );
+                                return;
+                              }
+                              const res = await fetch('/api/avi', {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  action: 'admin_decision',
+                                  ref: req.ref,
+                                  decision: 'ADMIN_APPROVED',
+                                  note: note.trim(),
+                                }),
+                              });
+                              if (res.ok) {
+                                onNotify(isEn ? `Admin approval recorded for ${req.ref}.` : `Approbation Admin enregistrée pour ${req.ref}.`);
+                                window.location.reload();
+                              } else {
+                                const err = await res.json().catch(() => ({}));
+                                onNotify(err.error || 'Admin decision failed.');
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            {isEn ? 'Admin Approve' : 'Approuver (Admin)'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const note = window.prompt(
+                                isEn
+                                  ? `Enter mandatory Admin rejection work note for ${req.ref} (min 10 chars):`
+                                  : `Note de travail Admin obligatoire pour rejeter ${req.ref} (min 10 car.) :`
+                              );
+                              if (!note || note.trim().length < 10) {
+                                onNotify(
+                                  isEn
+                                    ? 'A mandatory administrative work note (minimum 10 characters) is required.'
+                                    : 'Une note de travail administrative obligatoire (minimum 10 caractères) est requise.'
+                                );
+                                return;
+                              }
+                              const res = await fetch('/api/avi', {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  action: 'admin_decision',
+                                  ref: req.ref,
+                                  decision: 'ADMIN_REJECTED',
+                                  note: note.trim(),
+                                }),
+                              });
+                              if (res.ok) {
+                                onNotify(isEn ? `Admin rejection recorded for ${req.ref}.` : `Rejet Admin enregistré pour ${req.ref}.`);
+                                window.location.reload();
+                              } else {
+                                const err = await res.json().catch(() => ({}));
+                                onNotify(err.error || 'Admin decision failed.');
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            {isEn ? 'Admin Reject' : 'Rejeter (Admin)'}
+                          </button>
+                        </div>
+                      )}
                     </td>
                     <td className="py-3.5 px-3">
                       <div className="font-bold text-[#092342]">{req.parent_name}</div>

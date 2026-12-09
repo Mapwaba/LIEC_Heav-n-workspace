@@ -850,6 +850,12 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === 'advance_jalon') {
+      if (cand.closure_status === 'CLOSED_COMPLETE' || cand.closure_status === 'CLOSED_INCOMPLETE') {
+        return NextResponse.json(
+          { error: 'Student record is closed. Authorised Admin reopening is required before making edits.' },
+          { status: 409, headers: corsHeaders() }
+        );
+      }
       const jalonNum = Number(body.jalonNum);
       const jalons = JSON.parse(cand.jalons_json || '[]').map((j: any) => {
         if (j.num < jalonNum) {
@@ -882,6 +888,193 @@ export async function PATCH(req: NextRequest) {
         changedFields: ['jalons'],
       });
       return NextResponse.json({ ok: true, jalons, progress_pct: nextPct, history }, { headers: corsHeaders() });
+    }
+
+    // Phase 2A: Complete any milestone (including Milestone 4 -> 100%) with mandatory non-empty work note
+    if (action === 'complete_jalon') {
+      if (cand.closure_status === 'CLOSED_COMPLETE' || cand.closure_status === 'CLOSED_INCOMPLETE') {
+        return NextResponse.json(
+          { error: 'Student record is closed. Authorised Admin reopening is required before making edits.' },
+          { status: 409, headers: corsHeaders() }
+        );
+      }
+      const jalonNum = Number(body.jalonNum);
+      const workNote = String(body.note || body.workNote || '').trim();
+      if (!Number.isInteger(jalonNum) || jalonNum < 1 || jalonNum > 4) {
+        return NextResponse.json({ error: 'Valid milestone number (1-4) is required.' }, { status: 400, headers: corsHeaders() });
+      }
+      if (workNote.length < 10) {
+        return NextResponse.json(
+          { error: 'A mandatory work note (minimum 10 characters) is required before marking a milestone completed.' },
+          { status: 400, headers: corsHeaders() }
+        );
+      }
+
+      const rawJalons = JSON.parse(cand.jalons_json || '[]');
+      const targetBefore = rawJalons.find((j: any) => j.num === jalonNum);
+      const previousStatus = targetBefore?.status || 'EN COURS';
+      const milestoneTitle = targetBefore?.title || `Jalon ${jalonNum}`;
+      const completedAtIso = new Date().toISOString();
+
+      const jalons = rawJalons.map((j: any) => {
+        if (j.num < jalonNum) {
+          return { ...j, status: 'VALIDÉ', tone: 'done' };
+        }
+        if (j.num === jalonNum) {
+          return {
+            ...j,
+            status: 'VALIDÉ',
+            tone: 'done',
+            completed_at: completedAtIso,
+            completed_by: body.author || authorSignature,
+            completion_note: workNote,
+          };
+        }
+        if (j.num === jalonNum + 1) {
+          return { ...j, status: 'EN COURS', tone: 'active' };
+        }
+        return j;
+      });
+
+      const completedPctMap: Record<number, number> = { 1: 40, 2: 70, 3: 90, 4: 100 };
+      const nextPct = completedPctMap[jalonNum] || 100;
+      const nextStageBadge = jalonNum === 4 ? 'Validé (Jalon 4 terminé)' : `En cours (Jalon ${jalonNum + 1})`;
+
+      const history = JSON.parse(cand.history_json || '[]');
+      history.unshift({
+        timestamp: completedAtIso.replace('T', ' ').substring(0, 19),
+        author: body.author || authorSignature,
+        activity_type: 'MILESTONE_COMPLETED',
+        milestone_num: jalonNum,
+        milestone_title: milestoneTitle,
+        previous_status: previousStatus,
+        new_status: 'VALIDÉ',
+        note: workNote,
+        details: `Milestone ${jalonNum} (${milestoneTitle}) transitioned from "${previousStatus}" to "VALIDÉ" (${nextPct}%). Work note: ${workNote}`,
+      });
+
+      const notes = JSON.parse(cand.notes_json || '[]');
+      notes.unshift({
+        id: `mnote-${Date.now()}`,
+        author: body.author || authorSignature,
+        time: completedAtIso.replace('T', ' ').substring(0, 19),
+        text: `[Milestone ${jalonNum} — ${milestoneTitle} Completed] ${workNote}`,
+      });
+
+      await db.query(
+        'UPDATE candidats SET jalons_json = $1, progress_pct = $2, stage_badge = $3, history_json = $4, notes_json = $5, version = version + 1, updated_at = NOW() WHERE ref = $6',
+        [JSON.stringify(jalons), nextPct, nextStageBadge, JSON.stringify(history), JSON.stringify(notes), ref]
+      );
+      await emitStudentRecordUpdatedEvent(db, {
+        recordRef: ref,
+        version: Number(cand.version || 1) + 1,
+        updatedByUserId: String(auth.user.id || auth.user.email),
+        changedFields: ['jalons', 'notes'],
+      });
+      return NextResponse.json(
+        { ok: true, jalons, progress_pct: nextPct, stage_badge: nextStageBadge, history, notes },
+        { headers: corsHeaders() }
+      );
+    }
+
+    // Phase 2C: Non-destructive Student Record Closure (CLOSED_COMPLETE / CLOSED_INCOMPLETE)
+    if (action === 'close_student') {
+      const closureStatus = String(body.closureStatus || '').trim().toUpperCase();
+      const closureNote = String(body.note || body.closureNote || '').trim();
+      if (closureStatus !== 'CLOSED_COMPLETE' && closureStatus !== 'CLOSED_INCOMPLETE') {
+        return NextResponse.json(
+          { error: 'closureStatus must be CLOSED_COMPLETE or CLOSED_INCOMPLETE.' },
+          { status: 400, headers: corsHeaders() }
+        );
+      }
+      if (closureNote.length < 10) {
+        return NextResponse.json(
+          { error: 'A mandatory closure work note (minimum 10 characters) is required.' },
+          { status: 400, headers: corsHeaders() }
+        );
+      }
+
+      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS closure_status VARCHAR(32)`).catch(() => {});
+      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS closure_note TEXT`).catch(() => {});
+      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS closed_by VARCHAR(160)`).catch(() => {});
+      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ`).catch(() => {});
+      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS reopened_by VARCHAR(160)`).catch(() => {});
+      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS reopened_at TIMESTAMPTZ`).catch(() => {});
+      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS reopen_reason TEXT`).catch(() => {});
+
+      const closedAtIso = new Date().toISOString();
+      const actor = body.author || authorSignature;
+      const history = JSON.parse(cand.history_json || '[]');
+      history.unshift({
+        timestamp: closedAtIso.replace('T', ' ').substring(0, 19),
+        author: actor,
+        activity_type: 'STUDENT_RECORD_CLOSED',
+        closure_status: closureStatus,
+        note: closureNote,
+        details: `Student record closed as ${closureStatus}. Note: ${closureNote}`,
+      });
+
+      await db.query(
+        `UPDATE candidats
+         SET closure_status = $1, closure_note = $2, closed_by = $3, closed_at = NOW(),
+             history_json = $4, version = version + 1, updated_at = NOW()
+         WHERE ref = $5`,
+        [closureStatus, closureNote, actor, JSON.stringify(history), ref]
+      );
+      await db
+        .query(
+          `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
+           VALUES ($1, 'STUDENT_RECORD_CLOSED', $2, 'SUCCESS', $3)`,
+          [actor, ref, `Closed as ${closureStatus}. Note: ${closureNote}`]
+        )
+        .catch(() => {});
+
+      return NextResponse.json({ ok: true, ref, closure_status: closureStatus, closed_by: actor, history }, { headers: corsHeaders() });
+    }
+
+    // Phase 2C: Audited Admin-only Reopening of a Closed Student Record
+    if (action === 'reopen_student') {
+      if (auth.user.business_profile !== 'Admin') {
+        return NextResponse.json(
+          { error: 'Forbidden: Only authorised Admin users may reopen a closed student record.' },
+          { status: 403, headers: corsHeaders() }
+        );
+      }
+      const reason = String(body.reason || '').trim();
+      if (reason.length < 10) {
+        return NextResponse.json(
+          { error: 'A mandatory reopening reason (minimum 10 characters) is required.' },
+          { status: 400, headers: corsHeaders() }
+        );
+      }
+
+      const actor = body.author || authorSignature;
+      const reopenedAtIso = new Date().toISOString();
+      const history = JSON.parse(cand.history_json || '[]');
+      history.unshift({
+        timestamp: reopenedAtIso.replace('T', ' ').substring(0, 19),
+        author: actor,
+        activity_type: 'STUDENT_RECORD_REOPENED',
+        reason,
+        details: `Closed student record reopened by Admin. Reason: ${reason}`,
+      });
+
+      await db.query(
+        `UPDATE candidats
+         SET closure_status = NULL, reopened_by = $1, reopened_at = NOW(), reopen_reason = $2,
+             history_json = $3, version = version + 1, updated_at = NOW()
+         WHERE ref = $4`,
+        [actor, reason, JSON.stringify(history), ref]
+      );
+      await db
+        .query(
+          `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
+           VALUES ($1, 'STUDENT_RECORD_REOPENED', $2, 'SUCCESS', $3)`,
+          [actor, ref, `Reopened by Admin. Reason: ${reason}`]
+        )
+        .catch(() => {});
+
+      return NextResponse.json({ ok: true, ref, closure_status: null, reopened_by: actor, history }, { headers: corsHeaders() });
     }
 
     if (action === 'toggle_piece') {

@@ -684,6 +684,22 @@ export default function ProgrammeReportsScreen({
             </div>
           </div>
         </div>
+
+        {/* Phase 2D: Reconciled Cohort Closure Breakdown (as of reporting cutoff) */}
+        <div className="mt-4 pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between">
+            <span className="font-semibold text-emerald-900">{isEn ? 'Active Students' : 'Étudiants Actifs'}</span>
+            <span className="font-extrabold text-emerald-800">{(summary as any)?.active_students_count ?? 0}</span>
+          </div>
+          <div className="px-3 py-2 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-between">
+            <span className="font-semibold text-slate-800">{isEn ? 'Closed Complete' : 'Clôturés Complets'}</span>
+            <span className="font-extrabold text-slate-900">{(summary as any)?.closed_complete_count ?? 0}</span>
+          </div>
+          <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between">
+            <span className="font-semibold text-amber-900">{isEn ? 'Closed Incomplete' : 'Clôturés Incomplets'}</span>
+            <span className="font-extrabold text-amber-800">{(summary as any)?.closed_incomplete_count ?? 0}</span>
+          </div>
+        </div>
       </div>
 
       {/* Student Journey Master Table */}
