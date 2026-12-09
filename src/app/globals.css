@@ -8,13 +8,36 @@
   --navy: #092342;
   --teal: #0c685a;
   --mint: #2dd4bf;
+  --mint-surface: #eefaf6;
+  --mint-surface-soft: #f0fdf9;
+  --mint-border: #ccece2;
+  --mint-text: #092342;
+  --sn-btn-bg: #ffffff;
+  --sn-btn-border: #cbd5e1;
+  --sn-btn-text: #0f3d4c;
   --gold: #f4be37;
   --bg: #f6f9fc;
+
+  /* Dark Mode Mint Theme Tokens */
+  --dark-bg: #0b1412;
+  --dark-sidebar: #0f241e;
+  --dark-surface: #13201d;
+  --dark-surface-elevated: #182925;
+  --dark-surface-muted: #1e332e;
+  --dark-border: #264039;
+  --dark-border-strong: #33544b;
+  --dark-text-primary: #f0f7f4;
+  --dark-text-secondary: #b6c9c2;
+  --dark-text-muted: #829e95;
+  --dark-input-bg: #0f1c19;
+  --dark-focus-ring: #34d399;
 }
 
 body {
   margin: 0;
-  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
   background-color: #f6f9fc;
   color: #092342;
   -webkit-font-smoothing: antialiased;
@@ -22,19 +45,139 @@ body {
 }
 
 /* ============================================================================
-   Dark Mode Global Theme Overrides (Preserves LIEC Brand Accents)
+   Workspace-Wide Light Mint Theme (Light Mode)
+   Replaces decorative dark navy/blue branding surfaces with approved light mint
+   while preserving semantic red/green/amber/info functional indicators.
+   ============================================================================ */
+html:not(.dark) .bg-\[\#092342\],
+html:not(.dark) .bg-\[\#002452\],
+html:not(.dark) .bg-\[\#0b2749\],
+html:not(.dark) .bg-\[\#12365a\],
+html:not(.dark) .bg-slate-900 {
+  background-color: var(--mint-surface) !important;
+  color: var(--mint-text) !important;
+  border-color: var(--mint-border) !important;
+}
+
+html:not(.dark) .bg-\[\#092342\] .text-white,
+html:not(.dark) .bg-\[\#002452\] .text-white,
+html:not(.dark) .bg-\[\#0b2749\] .text-white,
+html:not(.dark) .bg-\[\#12365a\] .text-white,
+html:not(.dark) .bg-slate-900 .text-white {
+  color: var(--mint-text) !important;
+}
+
+html:not(.dark) .bg-\[\#092342\] .text-slate-300,
+html:not(.dark) .bg-\[\#092342\] .text-slate-400,
+html:not(.dark) .bg-\[\#0b2749\] .text-slate-300,
+html:not(.dark) .bg-slate-900 .text-slate-300 {
+  color: #475569 !important;
+}
+
+html:not(.dark) .bg-\[\#092342\]:hover,
+html:not(.dark) .hover\:bg-\[\#12365a\]:hover {
+  background-color: #dff5ed !important;
+  color: var(--mint-text) !important;
+}
+
+/* Preserve white text on semantic functional buttons inside mint surfaces */
+html:not(.dark) .bg-emerald-600,
+html:not(.dark) .bg-emerald-700,
+html:not(.dark) .bg-\[\#0c685a\],
+html:not(.dark) .bg-rose-600,
+html:not(.dark) .bg-red-600 {
+  color: #ffffff !important;
+}
+
+/* ============================================================================
+   Dark Mode Mint Theme Overrides (Deep Green-Charcoal + Forest Nav + Mint Active)
+   Preserves semantic green/red/amber/info functional indicators & Light Mode.
    ============================================================================ */
 html.dark body {
-  background-color: #07111f;
-  color: #f1f5f9;
+  background-color: var(--dark-bg);
+  color: var(--dark-text-primary);
 }
 
 html.dark .bg-\[\#f6f9fc\] {
-  background-color: #07111f !important;
+  background-color: var(--dark-bg) !important;
 }
 
+/* Dark Forest-Green Sidebar & Navigation */
+html.dark aside {
+  background-color: var(--dark-sidebar) !important;
+  border-color: var(--dark-border) !important;
+}
+
+html.dark aside nav button.bg-\[\#d5f0e8\] {
+  background-color: var(--mint-surface) !important;
+  color: var(--mint-text) !important;
+}
+
+html.dark aside nav button.bg-\[\#d5f0e8\] svg {
+  color: #0c685a !important;
+}
+
+html.dark aside nav button:not(.bg-\[\#d5f0e8\]):hover {
+  background-color: rgba(238, 250, 246, 0.08) !important;
+}
+
+/* Cards & Panels (Dark Green-Charcoal) */
 html.dark .bg-white {
-  background-color: #0d1d33 !important;
+  background-color: var(--dark-surface) !important;
+}
+
+/* Decorative dark navy surfaces mapped to dark forest-green in Dark Mode */
+html.dark .bg-\[\#092342\],
+html.dark .bg-\[\#002452\],
+html.dark .bg-\[\#0b2749\],
+html.dark .bg-\[\#12365a\],
+html.dark .bg-slate-900 {
+  background-color: #14332b !important;
+  color: var(--dark-text-primary) !important;
+  border-color: var(--dark-border-strong) !important;
+}
+
+html.dark .hover\:bg-\[\#12365a\]:hover,
+html.dark .hover\:bg-\[\#153a70\]:hover {
+  background-color: #1b4238 !important;
+}
+
+/* Approved Light Mint Student Record Management Header in Dark Mode */
+html.dark .bg-\[\#eefaf6\] {
+  background-color: var(--mint-surface) !important;
+  border-color: var(--mint-border) !important;
+  color: var(--mint-text) !important;
+}
+
+html.dark .bg-\[\#eefaf6\] .text-\[\#092342\] {
+  color: #092342 !important;
+}
+
+html.dark .bg-\[\#eefaf6\] .text-slate-600,
+html.dark .bg-\[\#eefaf6\] .text-slate-500 {
+  color: #475569 !important;
+}
+
+html.dark .bg-\[\#eefaf6\] .text-\[\#0c685a\] {
+  color: #0c685a !important;
+}
+
+html.dark .bg-\[\#eefaf6\] .bg-white {
+  background-color: var(--sn-btn-bg) !important;
+  color: var(--sn-btn-text) !important;
+  border-color: var(--sn-btn-border) !important;
+}
+
+html.dark .bg-\[\#eefaf6\] .bg-white:hover {
+  background-color: #f8fafc !important;
+}
+
+html.dark .bg-\[\#eefaf6\] .bg-emerald-600,
+html.dark .bg-\[\#eefaf6\] .bg-emerald-700,
+html.dark .bg-\[\#eefaf6\] .bg-\[\#0c685a\],
+html.dark .bg-\[\#eefaf6\] .bg-rose-600,
+html.dark .bg-\[\#eefaf6\] .bg-red-600 {
+  color: #ffffff !important;
 }
 
 html.dark .bg-\[\#f1f6fb\],
@@ -47,7 +190,7 @@ html.dark .bg-\[\#f9fbfd\],
 html.dark .bg-\[\#f2f7fc\],
 html.dark .bg-\[\#f3f8fd\],
 html.dark .bg-\[\#eef4fb\] {
-  background-color: #132742 !important;
+  background-color: var(--dark-surface-elevated) !important;
 }
 
 html.dark .bg-\[\#e9f2fc\],
@@ -55,18 +198,19 @@ html.dark .bg-\[\#e6f0fa\],
 html.dark .bg-\[\#e6effa\],
 html.dark .bg-\[\#edf4fb\],
 html.dark .bg-\[\#edf3fb\] {
-  background-color: #1a3558 !important;
+  background-color: var(--dark-surface-muted) !important;
 }
 
 html.dark .bg-gradient-to-r.from-\[\#eefaf6\] {
-  background-image: linear-gradient(to right, #0c2928, #0f243c, #112844) !important;
-  border-color: #1d4d44 !important;
+  background-image: linear-gradient(to right, #102a24, #132521, #162e28) !important;
+  border-color: var(--dark-border-strong) !important;
 }
 
 html.dark .bg-gradient-to-br.from-\[\#eefaf6\] {
-  background-image: linear-gradient(to bottom right, #081827, #07111f, #0b1d33) !important;
+  background-image: linear-gradient(to bottom right, #0d1d19, #0b1412, #11241f) !important;
 }
 
+/* Muted Mint-Grey Borders */
 html.dark .border-\[\#e6eef6\],
 html.dark .border-\[\#e5eef6\],
 html.dark .border-\[\#e3edf7\],
@@ -74,16 +218,19 @@ html.dark .border-\[\#e4edf7\],
 html.dark .border-\[\#e8eff7\],
 html.dark .border-\[\#eef3f8\],
 html.dark .border-slate-100,
-html.dark .border-slate-200 {
-  border-color: #1e3554 !important;
+html.dark .border-slate-200,
+html.dark .border-slate-300 {
+  border-color: var(--dark-border) !important;
 }
 
-html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #1a2f4c !important;
+html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--dark-border) !important;
 }
 
+/* Primary & Secondary Typography */
 html.dark .text-\[\#092342\] {
-  color: #f1f5f9 !important;
+  color: var(--dark-text-primary) !important;
 }
 
 html.dark .bg-\[\#f4be37\] .text-\[\#092342\],
@@ -94,12 +241,12 @@ html.dark .bg-\[\#6ee7b7\].text-\[\#064e3b\] {
 
 html.dark .text-slate-700,
 html.dark .text-slate-600 {
-  color: #cbd5e1 !important;
+  color: var(--dark-text-secondary) !important;
 }
 
 html.dark .text-slate-500,
 html.dark .text-slate-400 {
-  color: #94a3b8 !important;
+  color: var(--dark-text-muted) !important;
 }
 
 html.dark .text-\[\#0c685a\] {
@@ -110,26 +257,43 @@ html.dark .bg-\[\#d5f0e8\],
 html.dark .bg-\[\#d8f6ea\],
 html.dark .bg-\[\#ccf5e5\],
 html.dark .bg-\[\#dcfce7\] {
-  background-color: rgba(16, 185, 129, 0.18) !important;
+  background-color: rgba(45, 212, 191, 0.16) !important;
 }
 
+/* Form Controls & Focus / Disabled Accessibility */
 html.dark input:not([type='checkbox']):not([type='radio']),
 html.dark select,
 html.dark textarea {
-  background-color: #10233d !important;
-  color: #f1f5f9 !important;
-  border-color: #233f63 !important;
+  background-color: var(--dark-input-bg) !important;
+  color: var(--dark-text-primary) !important;
+  border-color: var(--dark-border-strong) !important;
+}
+
+html.dark input:not([type='checkbox']):not([type='radio']):focus,
+html.dark select:focus,
+html.dark textarea:focus {
+  border-color: var(--dark-focus-ring) !important;
+  outline: 2px solid rgba(52, 211, 153, 0.25) !important;
+  outline-offset: 0px;
+}
+
+html.dark input:disabled,
+html.dark select:disabled,
+html.dark textarea:disabled,
+html.dark button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #64748b !important;
+  color: var(--dark-text-muted) !important;
 }
 
 html.dark tr.hover\:bg-slate-50:hover,
 html.dark tr.hover\:bg-slate-50\/80:hover,
 html.dark tr.hover\:bg-\[\#f8fbff\]:hover {
-  background-color: #162e4d !important;
+  background-color: var(--dark-surface-elevated) !important;
 }
 
 /* Custom subtle scrollbars */
@@ -148,7 +312,7 @@ html.dark tr.hover\:bg-\[\#f8fbff\]:hover {
 }
 
 html.dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #2e4d45;
 }
 
 ::-webkit-scrollbar-thumb:hover {

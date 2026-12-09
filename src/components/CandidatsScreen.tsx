@@ -1089,22 +1089,29 @@ export default function CandidatsScreen({
               </button>
             </div>
           )}
-          {/* ServiceNow Header Bar with TOP-RIGHT FORM UI ACTIONS */}
-          <div className="bg-[#092342] text-white p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#12365a]">
+          {/* ServiceNow Light-Mint Header Bar with TOP-RIGHT FORM UI ACTIONS */}
+          <div className="bg-[#eefaf6] text-[#092342] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#ccece2]">
             <div className="flex items-center gap-3.5">
-              <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-[#0c685a] to-[#2dd4bf] text-white flex items-center justify-center text-lg font-extrabold ring-2 ring-white/20 shadow-md">
+              <div className="h-12 w-12 rounded-xl bg-white border border-[#ccece2] text-[#0c685a] flex items-center justify-center text-lg font-extrabold shadow-xs">
                 {selectedCandidat.initials || selectedCandidat.full_name?.slice(0, 2).toUpperCase()}
               </div>
               <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-xs bg-white/10 px-2.5 py-0.5 rounded text-sky-300">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-bold text-xs bg-white border border-[#ccece2] px-2.5 py-0.5 rounded text-[#0c685a]">
                     {selectedCandidat.ref}
                   </span>
-                  <h2 className="text-lg font-bold text-white tracking-tight">
+                  <h2 className="text-base sm:text-lg font-bold text-[#092342] tracking-tight">
                     {selectedCandidat.full_name}
                   </h2>
+                  {selectedCandidat.closure_status && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[11px] border border-amber-200">
+                      {selectedCandidat.closure_status === 'CLOSED_COMPLETE'
+                        ? isEn ? 'Closed Complete' : 'Clôturé Complet'
+                        : isEn ? 'Closed Incomplete' : 'Clôturé Incomplet'}
+                    </span>
+                  )}
                 </div>
-                <div className="text-xs text-slate-300 flex items-center gap-2 mt-0.5">
+                <div className="text-xs text-slate-600 flex items-center gap-2 mt-0.5">
                   <span>{selectedCandidat.program}</span>
                   <span>•</span>
                   <span>{selectedCandidat.country}</span>
@@ -1112,7 +1119,7 @@ export default function CandidatsScreen({
               </div>
             </div>
 
-            {/* TOP-RIGHT FORM UI ACTIONS (ServiceNow Pattern) */}
+            {/* TOP-RIGHT FORM UI ACTIONS (ServiceNow Neutral + Semantic Save/Delete) */}
             <div className="flex flex-wrap items-center gap-2 self-start md:self-center">
               {/* Contextual: + New Accommodation Request */}
               {isAuthorizedToEdit && (
@@ -1125,10 +1132,10 @@ export default function CandidatsScreen({
                       onNotify(`Opening Accommodation Request form for ${selectedCandidat.full_name}...`);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
                   title="Initiate Accommodation Reservation for this student"
                 >
-                  <Home className="w-3.5 h-3.5" />
+                  <Home className="w-3.5 h-3.5 text-[#0c685a]" />
                   <span>{isEn ? '+ New Accommodation' : '+ Nouveau Logement'}</span>
                 </button>
               )}
@@ -1144,25 +1151,25 @@ export default function CandidatsScreen({
                       onNotify(`Opening AVI Desk for ${selectedCandidat.full_name}...`);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-600 hover:bg-teal-700 text-white shadow-sm transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
                   title="Initiate AVI blocked-account request for this student"
                 >
-                  <Euro className="w-3.5 h-3.5" />
+                  <Euro className="w-3.5 h-3.5 text-[#0c685a]" />
                   <span>+ New AVI</span>
                 </button>
               )}
 
               {/* Purge Sensitive Documents Action */}
               {selectedCandidat.documents_purged ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white/10 text-emerald-300 border border-emerald-500/30">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-emerald-700 border border-emerald-300">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                   <span>{isEn ? 'Docs Purged' : 'Documents Purgés'}</span>
                 </span>
               ) : selectedCandidat.visa_status === 'Obtained' && isAuthorizedToEdit ? (
                 <button
                   type="button"
                   onClick={() => setShowPurgeConfirmModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-sm transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-amber-50 text-amber-800 border border-amber-300 shadow-xs transition cursor-pointer"
                   title="Initiate early sensitive document deletion following confirmed visa"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
@@ -1170,13 +1177,13 @@ export default function CandidatsScreen({
                 </button>
               ) : null}
 
-              {/* Save / Update Action */}
+              {/* Save / Update Action (Green Emphasis Retained) */}
               {isAuthorizedToEdit && (
                 <button
                   type="button"
                   onClick={handleSaveOrUpdateRecord}
                   disabled={isSaving}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition disabled:opacity-50 cursor-pointer"
                   title="Save modifications and refresh record"
                 >
                   {isSaving ? (
@@ -1188,13 +1195,61 @@ export default function CandidatsScreen({
                 </button>
               )}
 
-              {/* Delete Action (Admin Only) */}
+              {/* Close Complete / Close Incomplete (ServiceNow Neutral, Positioned Beside Delete) */}
+              {isAuthorizedToEdit && !selectedCandidat.closure_status && (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!window.confirm(isEn ? 'Confirm closing this student record as Closed Complete? Linked records and history are preserved.' : 'Confirmer la clôture du dossier en Clôturé Complet ?')) return;
+                      const note = window.prompt(isEn ? 'Enter mandatory closure note (min 10 chars):' : 'Note de clôture obligatoire (min 10 car.) :');
+                      if (!note || note.trim().length < 10) {
+                        onNotify(isEn ? 'A mandatory closure note (minimum 10 characters) is required.' : 'Une note de clôture obligatoire (minimum 10 caractères) est requise.');
+                        return;
+                      }
+                      const res = await fetch('/api/candidats', {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_COMPLETE', note: note.trim() }),
+                      });
+                      if (res.ok) { onNotify(isEn ? 'Student record closed as Closed Complete.' : 'Dossier clôturé (Complet).'); onRefresh?.(); }
+                      else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Closure failed.'); }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
+                  >
+                    <span>{isEn ? 'Close Complete' : 'Clôturer Complet'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!window.confirm(isEn ? 'Confirm closing this student record as Closed Incomplete? Linked records and history are preserved.' : 'Confirmer la clôture du dossier en Clôturé Incomplet ?')) return;
+                      const note = window.prompt(isEn ? 'Enter mandatory closure note (min 10 chars):' : 'Note de clôture obligatoire (min 10 car.) :');
+                      if (!note || note.trim().length < 10) {
+                        onNotify(isEn ? 'A mandatory closure note (minimum 10 characters) is required.' : 'Une note de clôture obligatoire (minimum 10 caractères) est requise.');
+                        return;
+                      }
+                      const res = await fetch('/api/candidats', {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_INCOMPLETE', note: note.trim() }),
+                      });
+                      if (res.ok) { onNotify(isEn ? 'Student record closed as Closed Incomplete.' : 'Dossier clôturé (Incomplet).'); onRefresh?.(); }
+                      else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Closure failed.'); }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
+                  >
+                    <span>{isEn ? 'Close Incomplete' : 'Clôturer Incomplet'}</span>
+                  </button>
+                </>
+              )}
+
+              {/* Delete Action (Red Destructive Styling Retained — Admin Only) */}
               {isAdmin && (
                 <button
                   type="button"
                   onClick={handleDeleteCheck}
                   disabled={isDeleting}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white shadow-sm transition disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition disabled:opacity-50 cursor-pointer"
                   title="Delete record with safeguard check"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
