@@ -125,7 +125,7 @@ export async function POST(req: NextRequest) {
       (auth.user.technical_roles || []).includes('admin') ||
       (auth.user.technical_roles || []).includes('lh_security_admin');
 
-    const result = await withTransaction(async (tx) => {
+    const result = await withTransaction(db, async (tx) => {
       const candRes = await tx.query('SELECT * FROM public.candidats WHERE ref = $1 FOR UPDATE', [ref]);
       if (candRes.rows.length === 0) {
         return { status: 404, body: { error: `Candidate ${ref} not found` } };
