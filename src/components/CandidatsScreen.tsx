@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ESMES_BACHELOR_PROGRAMS, ESMES_MASTER_PROGRAMS } from '@/lib/partnerSchools';
 import { usePersistentUrlParam } from '@/lib/urlFilterState';
 import RecordPresenceAvatars, { type RecordViewerItem } from '@/components/RecordPresenceAvatars';
+import StudentLifecyclePanel from '@/components/StudentLifecyclePanel';
 import {
   Users,
   GraduationCap,
@@ -1257,6 +1258,15 @@ export default function CandidatsScreen({
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Complete Student Record Lifecycle Panel (Admission Status, Procedure Status, Retention & Events) */}
+          <div className="px-6 py-3 bg-[#f6f9fc] border-b border-slate-200">
+            <StudentLifecyclePanel
+              candidateRef={selectedCandidat.ref}
+              isAdmin={Boolean(isAdmin)}
+              onLifecycleUpdated={() => onRefresh?.()}
+            />
           </div>
 
           {/* Sub-Tabs: ServiceNow Student Record vs Milestones & Documents + Right-Aligned Record Presence */}

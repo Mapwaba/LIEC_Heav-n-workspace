@@ -1,0 +1,764 @@
+/**
+ * LIEC Heav'n — Complete Student Record Lifecycle Engine
+ *
+ * Implements:
+ * - Two independent status dimensions: Admission Status (16 exact values) & Procedure Status (6 exact values)
+ * - Event-driven server-side transition validation
+ * - Dual AVI funding routes (Partner vs Parent-funded Admin-verified)
+ * - Accommodation validation safeguards
+ * - Visa appointment (initial + second post-appeal), decision & appeal workflows
+ * - Case closure (Close complete / Close incomplete) with 5 closing codes & 5,000-char notes
+ * - Closed-record read-only protection (only Section D Comments & Communications editable)
+ * - Audited reopening with new 18-month retention clock
+ * - DRC-only legal retention safeguards (Ordonnance-loi n° 23/010 Code du Numérique + OHADA AUDCIF Art. 24)
+ */
+
+export const ADMISSION_STATUSES = [
+  'Qualified',
+  'Webinaire in progress',
+  'School admitted',
+  'Campus France file submitted',
+  'API obtained',
+  'AVI Applied',
+  'AVI Accepted',
+  'AVI from parent',
+  'Accommodation applied',
+  'Accommodation validated',
+  'Visa appointment scheduled',
+  'Visa obtained',
+  'Visa rejected',
+  'Visa appeal',
+  'Application rejected',
+  'Dropped / cancelled',
+] as const;
+
+export type AdmissionStatus = (typeof ADMISSION_STATUSES)[number];
+
+export const PROCEDURE_STATUSES = [
+  'New',
+  'In progress',
+  'On hold',
+  'Received',
+  'Close complete',
+  'Close incomplete',
+] as const;
+
+export type ProcedureStatus = (typeof PROCEDURE_STATUSES)[number];
+
+export const CLOSING_CODES = [
+  'Closed by advisor',
+  'Closed duplicate',
+  'Closed without follow-up',
+  'Closed complete',
+  'Closed incomplete',
+] as const;
+
+export type ClosingCode = (typeof CLOSING_CODES)[number];
+
+export const RETENTION_STATUSES = [
+  'ACTIVE',
+  'ARCHIVED',
+  'DUE_FOR_DELETION',
+  'REQUIRES_LEGAL_REVIEW',
+  'PURGED',
+] as const;
+
+export type RetentionStatus = (typeof RETENTION_STATUSES)[number];
+
+export const LEGAL_REVIEW_STATUSES = [
+  'REQUIRES_REVIEW',
+  'APPROVED_FOR_DELETION',
+  'LEGAL_HOLD',
+] as const;
+
+export type LegalReviewStatus = (typeof LEGAL_REVIEW_STATUSES)[number];
+
+export type LifecycleEventType =
+  | 'QUALIFIED'
+  | 'WEBINAIRE_STARTED'
+  | 'SCHOOL_ADMITTED'
+  | 'SCHOOL_FEES_CONFIRMED'
+  | 'CAMPUS_FRANCE_SUBMITTED'
+  | 'API_OBTAINED'
+  | 'AVI_APPLIED'
+  | 'AVI_PARTNER_ACCEPTED'
+  | 'AVI_PARENT_VALIDATED'
+  | 'ACCOMMODATION_APPLIED'
+  | 'ACCOMMODATION_VALIDATED'
+  | 'VISA_APPOINTMENT_SCHEDULED'
+  | 'VISA_OBTAINED'
+  | 'VISA_RECEIVED_CONFIRMED'
+  | 'VISA_REJECTED'
+  | 'VISA_APPEAL_INITIATED'
+  | 'VISA_APPEAL_SUCCEEDED'
+  | 'VISA_APPEAL_FAILED'
+  | 'APPLICATION_REJECTED'
+  | 'DROPPED_CANCELLED'
+  | 'CASE_CLOSED_COMPLETE'
+  | 'CASE_CLOSED_INCOMPLETE'
+  | 'CASE_REOPENED'
+  | 'RECORD_ARCHIVED'
+  | 'RETENTION_LEGAL_REVIEWED'
+  | 'RECORD_PURGED';
+
+export interface CandidateLifecycleRecord {
+  ref?: string;
+  admission_status?: string | null;
+  procedure_status?: string | null;
+  closure_status?: string | null;
+  closing_code?: string | null;
+  closing_notes?: string | null;
+  closed_at?: string | null;
+  reopened_at?: string | null;
+  initial_consular_appointment_date?: string | null;
+  second_consular_appointment_date?: string | null;
+  visa_received_at?: string | null;
+  retention_start_at?: string | null;
+  archive_due_at?: string | null;
+  deletion_due_at?: string | null;
+  retention_status?: string | null;
+  legal_review_status?: string | null;
+}
+
+export interface TransitionPayload {
+  event: LifecycleEventType;
+  actorEmail: string;
+  actorRole: string; // 'admin' | 'secretary' | 'advisor' | 'avi' | 'finance'
+  isAdmin: boolean;
+  note?: string;
+  // Qualification prerequisites
+  eligibilityConfirmed?: boolean;
+  registrationCompleted?: boolean;
+  firstInstalmentVerified?: boolean;
+  // AVI / Accommodation confirmations
+  partnerConfirmed?: boolean;
+  adminApproved?: boolean;
+  parentCapacityVerified?: boolean;
+  // Visa fields
+  consularAppointmentDate?: string;
+  visaReceivedConfirmed?: boolean;
+  // Closure / Reopen fields
+  closingCode?: string;
+  closingNotes?: string;
+  reopenReason?: string;
+  now?: Date;
+}
+
+export interface TransitionResult {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  nextAdmissionStatus?: AdmissionStatus;
+  nextProcedureStatus?: ProcedureStatus;
+  updates?: Record<string, any>;
+  eventRecord?: {
+    event_type: LifecycleEventType;
+    previous_admission_status: string | null;
+    new_admission_status: string | null;
+    previous_procedure_status: string | null;
+    new_procedure_status: string | null;
+    actor: string;
+    occurred_at: string;
+    note: string;
+    metadata: Record<string, any>;
+  };
+}
+
+export function isRecordClosed(record: CandidateLifecycleRecord): boolean {
+  return (
+    record.procedure_status === 'Close complete' ||
+    record.procedure_status === 'Close incomplete' ||
+    record.closure_status === 'CLOSED_COMPLETE' ||
+    record.closure_status === 'CLOSED_INCOMPLETE'
+  );
+}
+
+/**
+ * Adds whole calendar months in UTC consistently.
+ */
+export function addMonthsUtc(baseDate: Date, months: number): Date {
+  const d = new Date(baseDate.getTime());
+  const targetMonth = d.getUTCMonth() + months;
+  d.setUTCMonth(targetMonth);
+  return d;
+}
+
+export interface RetentionCalculation {
+  retention_start_at: string;
+  archive_due_at: string;
+  deletion_due_at: string;
+  retention_status: RetentionStatus;
+  legal_review_status: LegalReviewStatus;
+  policy_rule: string;
+  days_until_deletion: number;
+}
+
+/**
+ * Computes deterministic operational retention deadlines under LIEC policy
+ * and applies the DRC-only legal safeguard (REQUIRES_REVIEW by default).
+ */
+export function calculateRetentionSchedule(params: {
+  outcome: 'APPLICATION_REJECTED' | 'DROPPED_CANCELLED' | 'CLOSE_COMPLETE' | 'CLOSE_INCOMPLETE';
+  eventTimestamp: Date;
+  legalReviewStatus?: LegalReviewStatus;
+  now?: Date;
+}): RetentionCalculation {
+  const start = new Date(params.eventTimestamp.getTime());
+  const now = params.now ? new Date(params.now.getTime()) : new Date();
+  const legalStatus: LegalReviewStatus = params.legalReviewStatus || 'REQUIRES_REVIEW';
+
+  let archiveDue: Date;
+  let deletionDue: Date;
+  let policyRule: string;
+
+  if (params.outcome === 'APPLICATION_REJECTED' || params.outcome === 'DROPPED_CANCELLED') {
+    // Archive immediately after authorised rejection/cancellation; 2-month retention
+    archiveDue = new Date(start.getTime());
+    deletionDue = addMonthsUtc(start, 2);
+    policyRule =
+      params.outcome === 'APPLICATION_REJECTED'
+        ? 'Application rejected: Archive immediately, 2-month retention (DRC safeguard)'
+        : 'Dropped / cancelled: Archive immediately, 2-month retention (DRC safeguard)';
+  } else if (params.outcome === 'CLOSE_COMPLETE') {
+    // 2-month retention from authorised Close complete (after actual visa receipt)
+    archiveDue = addMonthsUtc(start, 2);
+    deletionDue = addMonthsUtc(start, 2);
+    policyRule = 'Close complete (post visa receipt): Archive & deletion eligible at 2 months (DRC safeguard)';
+  } else {
+    // Close incomplete (failed appeal OR advisor closure without appeal):
+    // Archive after 7 months; 18-month deletion clock starts from closure date (NOT after 7m)
+    archiveDue = addMonthsUtc(start, 7);
+    deletionDue = addMonthsUtc(start, 18);
+    policyRule = 'Close incomplete: Archive at 7 months, deletion eligible at 18 months from closure (DRC safeguard)';
+  }
+
+  const msPerDay = 86_400_000;
+  const daysUntilDeletion = Math.ceil((deletionDue.getTime() - now.getTime()) / msPerDay);
+
+  let retentionStatus: RetentionStatus = 'ACTIVE';
+  if (now.getTime() >= deletionDue.getTime()) {
+    retentionStatus = legalStatus === 'APPROVED_FOR_DELETION' ? 'DUE_FOR_DELETION' : 'REQUIRES_LEGAL_REVIEW';
+  } else if (now.getTime() >= archiveDue.getTime()) {
+    retentionStatus = 'ARCHIVED';
+  }
+
+  return {
+    retention_start_at: start.toISOString(),
+    archive_due_at: archiveDue.toISOString(),
+    deletion_due_at: deletionDue.toISOString(),
+    retention_status: retentionStatus,
+    legal_review_status: legalStatus,
+    policy_rule: policyRule,
+    days_until_deletion: daysUntilDeletion,
+  };
+}
+
+/**
+ * DRC-Only Permanent Deletion Safeguard:
+ * - Blocks permanent deletion if legal_review_status !== 'APPROVED_FOR_DELETION'
+ * - Blocks PURGED state if any required S3/storage deletion failed
+ * - Protects OHADA AUDCIF Art. 24 10-year financial records from deletion
+ */
+export function evaluatePermanentDeletionSafeguard(params: {
+  record: CandidateLifecycleRecord;
+  storageDeletionVerified: boolean;
+  hasProtectedFinancialRecords?: boolean;
+  now?: Date;
+}): { allowed: boolean; reason?: string; resultingStatus: RetentionStatus } {
+  const { record, storageDeletionVerified, hasProtectedFinancialRecords } = params;
+  const now = params.now || new Date();
+
+  if (!record.deletion_due_at) {
+    return {
+      allowed: false,
+      reason: 'Deletion eligibility date is not established; record flagged for manual legal review.',
+      resultingStatus: 'REQUIRES_LEGAL_REVIEW',
+    };
+  }
+
+  if (now.getTime() < new Date(record.deletion_due_at).getTime()) {
+    return {
+      allowed: false,
+      reason: 'Operational retention period has not yet elapsed.',
+      resultingStatus: (record.retention_status as RetentionStatus) || 'ARCHIVED',
+    };
+  }
+
+  if (record.legal_review_status !== 'APPROVED_FOR_DELETION') {
+    return {
+      allowed: false,
+      reason:
+        'DRC legal retention safeguard active: permanent deletion is blocked until legal_review_status is APPROVED_FOR_DELETION.',
+      resultingStatus: 'REQUIRES_LEGAL_REVIEW',
+    };
+  }
+
+  if (!storageDeletionVerified) {
+    return {
+      allowed: false,
+      reason: 'Storage object deletion failed or is unverified; record cannot be declared PURGED.',
+      resultingStatus: 'DUE_FOR_DELETION',
+    };
+  }
+
+  if (hasProtectedFinancialRecords) {
+    return {
+      allowed: true,
+      reason:
+        'Personal profile eligible for anonymisation/purge; linked financial records remain retained for 10 years under OHADA AUDCIF Art. 24 (DRC).',
+      resultingStatus: 'PURGED',
+    };
+  }
+
+  return {
+    allowed: true,
+    resultingStatus: 'PURGED',
+  };
+}
+
+/**
+ * Server-side Event-Driven Lifecycle Transition Validator
+ */
+export function validateLifecycleTransition(
+  current: CandidateLifecycleRecord,
+  payload: TransitionPayload
+): TransitionResult {
+  const now = payload.now || new Date();
+  const nowIso = now.toISOString();
+  const prevAdm = current.admission_status || null;
+  const prevProc = current.procedure_status || null;
+  const closed = isRecordClosed(current);
+
+  // Closed-record protection: ONLY CASE_REOPENED is permitted on a closed record
+  if (closed && payload.event !== 'CASE_REOPENED') {
+    return {
+      ok: false,
+      code: 'RECORD_CLOSED',
+      error:
+        'This student record is closed and read-only. Only Section D (Comments & Communications) is editable unless an authorised reopening is performed.',
+    };
+  }
+
+  const buildSuccess = (
+    nextAdm: AdmissionStatus | null,
+    nextProc: ProcedureStatus | null,
+    updates: Record<string, any> = {},
+    metadata: Record<string, any> = {}
+  ): TransitionResult => {
+    const finalAdm = (nextAdm ?? prevAdm) as AdmissionStatus;
+    const finalProc = (nextProc ?? prevProc ?? 'New') as ProcedureStatus;
+    return {
+      ok: true,
+      nextAdmissionStatus: finalAdm,
+      nextProcedureStatus: finalProc,
+      updates: {
+        admission_status: finalAdm,
+        procedure_status: finalProc,
+        ...updates,
+      },
+      eventRecord: {
+        event_type: payload.event,
+        previous_admission_status: prevAdm,
+        new_admission_status: finalAdm,
+        previous_procedure_status: prevProc,
+        new_procedure_status: finalProc,
+        actor: payload.actorEmail,
+        occurred_at: nowIso,
+        note: (payload.note || payload.closingNotes || payload.reopenReason || '').trim(),
+        metadata,
+      },
+    };
+  };
+
+  switch (payload.event) {
+    case 'QUALIFIED': {
+      if (!payload.eligibilityConfirmed || !payload.registrationCompleted || !payload.firstInstalmentVerified) {
+        return {
+          ok: false,
+          code: 'PREREQUISITE_MISSING',
+          error:
+            'Qualification requires all three mandatory conditions: eligibility confirmed, administrative registration completed, and first instalment verified.',
+        };
+      }
+      return buildSuccess('Qualified', 'New', { qualified_at: nowIso });
+    }
+
+    case 'WEBINAIRE_STARTED': {
+      if (!payload.firstInstalmentVerified) {
+        return {
+          ok: false,
+          code: 'PREREQUISITE_MISSING',
+          error: 'First instalment payment must be verified before starting Webinaire in progress.',
+        };
+      }
+      return buildSuccess('Webinaire in progress', 'In progress');
+    }
+
+    case 'SCHOOL_ADMITTED': {
+      // School admitted sets Procedure Status -> On hold while awaiting tuition deposit
+      return buildSuccess('School admitted', 'On hold');
+    }
+
+    case 'SCHOOL_FEES_CONFIRMED': {
+      if (prevAdm !== 'School admitted') {
+        return {
+          ok: false,
+          code: 'INVALID_STATE',
+          error: 'School fees confirmation requires Admission Status to be School admitted.',
+        };
+      }
+      // Preserves Admission Status = 'School admitted', moves Procedure Status -> 'In progress'
+      return buildSuccess('School admitted', 'In progress', {}, { school_fees_confirmed: true });
+    }
+
+    case 'CAMPUS_FRANCE_SUBMITTED': {
+      return buildSuccess('Campus France file submitted', 'In progress');
+    }
+
+    case 'API_OBTAINED': {
+      return buildSuccess('API obtained', 'In progress');
+    }
+
+    case 'AVI_APPLIED': {
+      return buildSuccess('AVI Applied', 'In progress');
+    }
+
+    case 'AVI_PARTNER_ACCEPTED': {
+      if (!payload.partnerConfirmed) {
+        return {
+          ok: false,
+          code: 'PARTNER_CONFIRMATION_REQUIRED',
+          error: 'AVI Accepted requires verified partner confirmation. Sending an AVI application alone is insufficient.',
+        };
+      }
+      return buildSuccess('AVI Accepted', 'In progress', {}, { avi_route: 'partner' });
+    }
+
+    case 'AVI_PARENT_VALIDATED': {
+      if (!payload.isAdmin) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only an authorised Admin may validate parent-funded AVI capacity.',
+        };
+      }
+      if (!payload.parentCapacityVerified) {
+        return {
+          ok: false,
+          code: 'PARENT_VERIFICATION_REQUIRED',
+          error: 'Admin verification of parent financial capacity is mandatory before setting AVI from parent.',
+        };
+      }
+      return buildSuccess('AVI from parent', 'In progress', {}, { avi_route: 'parent' });
+    }
+
+    case 'ACCOMMODATION_APPLIED': {
+      return buildSuccess('Accommodation applied', 'In progress');
+    }
+
+    case 'ACCOMMODATION_VALIDATED': {
+      if (!payload.partnerConfirmed && !(payload.isAdmin && payload.adminApproved)) {
+        return {
+          ok: false,
+          code: 'CONFIRMATION_REQUIRED',
+          error:
+            'Accommodation validated requires explicit partner confirmation or authorised Admin approval. Sending a request alone is insufficient.',
+        };
+      }
+      return buildSuccess('Accommodation validated', 'In progress');
+    }
+
+    case 'VISA_APPOINTMENT_SCHEDULED': {
+      const apptDate = (payload.consularAppointmentDate || '').trim();
+      if (!apptDate) {
+        return {
+          ok: false,
+          code: 'APPOINTMENT_DATE_REQUIRED',
+          error: 'A consular appointment date in Section C is mandatory before setting Visa appointment scheduled.',
+        };
+      }
+      const isSecond = prevAdm === 'Visa appeal' || Boolean(current.initial_consular_appointment_date);
+      const updates: Record<string, any> = isSecond
+        ? { second_consular_appointment_date: apptDate }
+        : { initial_consular_appointment_date: apptDate };
+      return buildSuccess('Visa appointment scheduled', 'In progress', updates, {
+        appointment_slot: isSecond ? 'second' : 'initial',
+        consular_appointment_date: apptDate,
+      });
+    }
+
+    case 'VISA_OBTAINED': {
+      // Does NOT automatically close the case!
+      return buildSuccess('Visa obtained', prevProc === 'On hold' ? 'In progress' : (prevProc as ProcedureStatus) || 'In progress');
+    }
+
+    case 'VISA_RECEIVED_CONFIRMED': {
+      if (prevAdm !== 'Visa obtained') {
+        return {
+          ok: false,
+          code: 'INVALID_STATE',
+          error: 'Actual visa receipt can only be confirmed when Admission Status is Visa obtained.',
+        };
+      }
+      return buildSuccess('Visa obtained', 'Received', { visa_received_at: nowIso });
+    }
+
+    case 'VISA_REJECTED': {
+      return buildSuccess('Visa rejected', 'In progress');
+    }
+
+    case 'VISA_APPEAL_INITIATED': {
+      if (prevAdm !== 'Visa rejected') {
+        return {
+          ok: false,
+          code: 'INVALID_STATE',
+          error: 'A visa appeal can only be initiated after Visa rejected.',
+        };
+      }
+      return buildSuccess('Visa appeal', 'In progress');
+    }
+
+    case 'VISA_APPEAL_SUCCEEDED': {
+      if (prevAdm !== 'Visa appeal') {
+        return {
+          ok: false,
+          code: 'INVALID_STATE',
+          error: 'Appeal success requires Admission Status to be Visa appeal.',
+        };
+      }
+      const secondDate = (payload.consularAppointmentDate || '').trim();
+      if (!secondDate) {
+        return {
+          ok: false,
+          code: 'SECOND_APPOINTMENT_DATE_REQUIRED',
+          error: 'A second consular appointment date is mandatory after a successful appeal (initial appointment date is preserved).',
+        };
+      }
+      return buildSuccess(
+        'Visa appointment scheduled',
+        'In progress',
+        { second_consular_appointment_date: secondDate },
+        { appeal_outcome: 'succeeded', second_consular_appointment_date: secondDate }
+      );
+    }
+
+    case 'VISA_APPEAL_FAILED':
+    case 'CASE_CLOSED_INCOMPLETE': {
+      const code = (payload.closingCode || '').trim();
+      const notes = (payload.closingNotes || '').trim();
+      if (!CLOSING_CODES.includes(code as ClosingCode)) {
+        return {
+          ok: false,
+          code: 'CLOSING_CODE_REQUIRED',
+          error: `A valid closing code is required (${CLOSING_CODES.join(', ')}).`,
+        };
+      }
+      if (!notes || notes.length > 5000) {
+        return {
+          ok: false,
+          code: 'CLOSING_NOTES_INVALID',
+          error: 'Closing notes are mandatory and must not exceed 5,000 characters.',
+        };
+      }
+      const retention = calculateRetentionSchedule({
+        outcome: 'CLOSE_INCOMPLETE',
+        eventTimestamp: now,
+        now,
+      });
+      return buildSuccess(
+        prevAdm as AdmissionStatus,
+        'Close incomplete',
+        {
+          closure_status: 'CLOSED_INCOMPLETE',
+          closing_code: code,
+          closing_notes: notes,
+          closure_note: notes,
+          closed_by: payload.actorEmail,
+          closed_at: nowIso,
+          ...retention,
+        },
+        { closing_code: code, appeal_failed: payload.event === 'VISA_APPEAL_FAILED' }
+      );
+    }
+
+    case 'CASE_CLOSED_COMPLETE': {
+      if (prevAdm !== 'Visa obtained') {
+        return {
+          ok: false,
+          code: 'VISA_NOT_OBTAINED',
+          error: 'Close complete requires Admission Status to be Visa obtained.',
+        };
+      }
+      if (!current.visa_received_at && !payload.visaReceivedConfirmed) {
+        return {
+          ok: false,
+          code: 'VISA_RECEIPT_REQUIRED',
+          error: 'Actual visa receipt by the student must be confirmed before closing the case as Close complete.',
+        };
+      }
+      const code = (payload.closingCode || '').trim();
+      const notes = (payload.closingNotes || '').trim();
+      if (!CLOSING_CODES.includes(code as ClosingCode)) {
+        return {
+          ok: false,
+          code: 'CLOSING_CODE_REQUIRED',
+          error: `A valid closing code is required (${CLOSING_CODES.join(', ')}).`,
+        };
+      }
+      if (!notes || notes.length > 5000) {
+        return {
+          ok: false,
+          code: 'CLOSING_NOTES_INVALID',
+          error: 'Closing notes are mandatory and must not exceed 5,000 characters.',
+        };
+      }
+      const retention = calculateRetentionSchedule({
+        outcome: 'CLOSE_COMPLETE',
+        eventTimestamp: now,
+        now,
+      });
+      return buildSuccess(
+        'Visa obtained',
+        'Close complete',
+        {
+          closure_status: 'CLOSED_COMPLETE',
+          visa_received_at: current.visa_received_at || nowIso,
+          closing_code: code,
+          closing_notes: notes,
+          closure_note: notes,
+          closed_by: payload.actorEmail,
+          closed_at: nowIso,
+          ...retention,
+        },
+        { closing_code: code }
+      );
+    }
+
+    case 'APPLICATION_REJECTED': {
+      const retention = calculateRetentionSchedule({
+        outcome: 'APPLICATION_REJECTED',
+        eventTimestamp: now,
+        now,
+      });
+      return buildSuccess('Application rejected', 'Close incomplete', {
+        closure_status: 'CLOSED_INCOMPLETE',
+        closing_code: payload.closingCode || 'Closed by advisor',
+        closing_notes: (payload.closingNotes || payload.note || 'Application rejected').slice(0, 5000),
+        closed_by: payload.actorEmail,
+        closed_at: nowIso,
+        ...retention,
+      });
+    }
+
+    case 'DROPPED_CANCELLED': {
+      const retention = calculateRetentionSchedule({
+        outcome: 'DROPPED_CANCELLED',
+        eventTimestamp: now,
+        now,
+      });
+      return buildSuccess('Dropped / cancelled', 'Close incomplete', {
+        closure_status: 'CLOSED_INCOMPLETE',
+        closing_code: payload.closingCode || 'Closed without follow-up',
+        closing_notes: (payload.closingNotes || payload.note || 'Dropped / cancelled').slice(0, 5000),
+        closed_by: payload.actorEmail,
+        closed_at: nowIso,
+        ...retention,
+      });
+    }
+
+    case 'CASE_REOPENED': {
+      if (!payload.isAdmin) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Forbidden: Only authorised Admin users may reopen a closed student record.',
+        };
+      }
+      if (current.procedure_status === 'Close complete' || current.closure_status === 'CLOSED_COMPLETE') {
+        return {
+          ok: false,
+          code: 'CANNOT_REOPEN_COMPLETE',
+          error: 'Only Close incomplete cases may be reopened through the standard reopening workflow.',
+        };
+      }
+      const reason = (payload.reopenReason || '').trim();
+      if (reason.length < 10) {
+        return {
+          ok: false,
+          code: 'REOPEN_REASON_REQUIRED',
+          error: 'A documented reopening reason (minimum 10 characters) is required.',
+        };
+      }
+      // Preserves closed_at history in lifecycle events; clears active retention deadline until next closure
+      return buildSuccess(
+        (prevAdm as AdmissionStatus) || 'Qualified',
+        'In progress',
+        {
+          closure_status: 'ACTIVE',
+          reopened_by: payload.actorEmail,
+          reopened_at: nowIso,
+          reopen_reason: reason,
+          retention_status: 'ACTIVE',
+          archive_due_at: null,
+          deletion_due_at: null,
+        },
+        { previous_closed_at: current.closed_at || null, reopen_reason: reason }
+      );
+    }
+
+    default:
+      return {
+        ok: false,
+        code: 'UNKNOWN_EVENT',
+        error: `Unsupported lifecycle event: ${payload.event}`,
+      };
+  }
+}
+
+/**
+ * Safely maps legacy candidate statuses without guessing or destroying history.
+ * Unambiguous historical evidence maps to the corresponding lifecycle status;
+ * empty or uncertain legacy statuses return NULL and needs_manual_review = true
+ * so existing records NEVER receive invented Qualified / New statuses.
+ */
+export function mapLegacyCandidateStatuses(legacy: {
+  statut?: string | null;
+  closure_status?: string | null;
+}): {
+  admission_status: AdmissionStatus | null;
+  procedure_status: ProcedureStatus | null;
+  needs_manual_review: boolean;
+} {
+  const s = (legacy.statut || '').trim().toLowerCase();
+  let admission: AdmissionStatus | null = null;
+  let needsReview = false;
+
+  if (!s) {
+    needsReview = true;
+  } else if (s.includes('visa obtenu') || s.includes('visa obtained')) admission = 'Visa obtained';
+  else if (s.includes('visa refus') || s.includes('visa reject')) admission = 'Visa rejected';
+  else if (s.includes('recours') || s.includes('appeal')) admission = 'Visa appeal';
+  else if (s.includes('rdv') || s.includes('appointment')) admission = 'Visa appointment scheduled';
+  else if (s.includes('logement valid') || s.includes('accommodation valid')) admission = 'Accommodation validated';
+  else if (s.includes('logement') || s.includes('accommodation')) admission = 'Accommodation applied';
+  else if (s.includes('avi parent') || s.includes('from parent')) admission = 'AVI from parent';
+  else if (s.includes('avi accept') || s.includes('avi valid')) admission = 'AVI Accepted';
+  else if (s.includes('avi')) admission = 'AVI Applied';
+  else if (s.includes('api')) admission = 'API obtained';
+  else if (s.includes('campus france')) admission = 'Campus France file submitted';
+  else if (s.includes('admis') || s.includes('school admitted')) admission = 'School admitted';
+  else if (s.includes('webinaire') || s.includes('prépa') || s.includes('prepa')) admission = 'Webinaire in progress';
+  else if (s.includes('rejet') || s.includes('rejected')) admission = 'Application rejected';
+  else if (s.includes('abandon') || s.includes('drop') || s.includes('annul')) admission = 'Dropped / cancelled';
+  else if (s.includes('qualif')) admission = 'Qualified';
+  else needsReview = true;
+
+  let procedure: ProcedureStatus | null = null;
+  if (legacy.closure_status === 'CLOSED_COMPLETE') procedure = 'Close complete';
+  else if (legacy.closure_status === 'CLOSED_INCOMPLETE') procedure = 'Close incomplete';
+  else if (admission === 'Qualified') procedure = 'New';
+  else if (admission !== null) procedure = 'In progress';
+  else needsReview = true;
+
+  return { admission_status: admission, procedure_status: procedure, needs_manual_review: needsReview };
+}
