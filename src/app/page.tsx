@@ -32,6 +32,8 @@ import {
   CheckCheck,
   AlertTriangle,
   TrendingUp,
+  Pin,
+  PinOff,
 } from 'lucide-react';
 
 import OverviewScreen from '@/components/OverviewScreen';
@@ -137,6 +139,7 @@ export default function LiecWorkspacePage() {
   const [notificationTabFilter, setNotificationTabFilter] = useState<'all' | 'unread'>('all');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(false);
+  const [navPinned, setNavPinned] = useState(true);
 
   // Workspace Data from PostgreSQL API
   const [loading, setLoading] = useState(true);
@@ -574,6 +577,11 @@ export default function LiecWorkspacePage() {
         document.documentElement.classList.add('dark');
       }
 
+      const savedNavPinned = localStorage.getItem('liec_nav_pinned');
+      if (savedNavPinned === 'false') {
+        setNavPinned(false);
+      }
+
       fetchWorkspace(u.email);
     } catch (e) {
       console.warn('Could not parse user:', e);
@@ -718,6 +726,14 @@ export default function LiecWorkspacePage() {
         ? 'Language switched to English (Primary).'
         : 'Langue modifiée en Français.'
     );
+  };
+
+  const toggleNavPinned = () => {
+    setNavPinned((prev) => {
+      const next = !prev;
+      localStorage.setItem('liec_nav_pinned', String(next));
+      return next;
+    });
   };
 
   const toggleDarkMode = () => {
@@ -1547,26 +1563,29 @@ export default function LiecWorkspacePage() {
     <div className="min-h-screen flex bg-[#f6f9fc] text-[#092342]">
       {/* Left Sidebar (Desktop + Mobile Drawer) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-[242px] bg-white border-r border-[#e6eef6] flex flex-col justify-between transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-[242px] ${
+          navPinned ? 'lg:w-[242px]' : 'lg:w-[72px]'
+        } bg-white border-r border-[#e6eef6] flex flex-col justify-between transition-all duration-200 lg:static lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="p-4 space-y-6 overflow-y-auto">
-          {/* Top Brand Logo & Role Pill */}
-          <div className="flex items-center justify-between px-1 pt-0.5">
+        <div className={`${navPinned ? 'p-4' : 'p-4 lg:px-2 lg:py-4'} space-y-6 overflow-y-auto`}>
+          {/* Top Brand Logo, Role Pill & Pin/Unpin Control */}
+          <div className={`flex items-center ${navPinned ? 'justify-between px-1' : 'justify-between lg:flex-col lg:gap-2 lg:px-0'} pt-0.5`}>
             <button
               onClick={() => {
                 setActiveTab('overview');
                 setMobileMenuOpen(false);
               }}
+              title="LIEC Heav'n Workspace"
               className="flex items-center gap-2.5 text-left group"
             >
               <img
                 src="/logo_LIEC.jpeg"
                 alt="LIEC Logo"
-                className="h-9 w-9 rounded-xl object-contain shadow-xs bg-white p-0.5 border border-slate-200 dark:border-slate-700 group-hover:opacity-90 transition"
+                className="h-9 w-9 rounded-xl object-contain shadow-xs bg-white p-0.5 border border-slate-200 dark:border-slate-700 group-hover:opacity-90 transition shrink-0"
               />
-              <div className="leading-tight" title="LIEC Heav'n Workspace">
+              <div className={`leading-tight ${!navPinned ? 'lg:hidden' : ''}`} title="LIEC Heav'n Workspace">
                 <div className="text-[13px] font-extrabold tracking-tight text-[#092342] dark:text-white">
                   LIEC Heav’n
                 </div>
@@ -1577,14 +1596,31 @@ export default function LiecWorkspacePage() {
               </div>
             </button>
 
-            <span className="rounded-full bg-[#d8f6ea] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#0c685a]">
-              {rolePreview === 'avi' ? 'AVI OFF.' : rolePreview === 'secretary' ? 'SECRETARY' : 'ADMIN'}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className={`rounded-full bg-[#d8f6ea] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#0c685a] ${!navPinned ? 'lg:hidden' : ''}`}>
+                {rolePreview === 'avi' ? 'AVI OFF.' : rolePreview === 'secretary' ? 'SECRETARY' : 'ADMIN'}
+              </span>
+              <button
+                type="button"
+                onClick={toggleNavPinned}
+                title={
+                  navPinned
+                    ? isEn ? 'Unpin navigator (collapse to icon rail)' : 'Détacher le menu (réduire en icônes)'
+                    : isEn ? 'Pin navigator (expand)' : 'Épingler le menu (déplier)'
+                }
+                aria-label={navPinned ? 'Unpin navigator' : 'Pin navigator'}
+                aria-pressed={navPinned}
+                data-testid="nav-pin-toggle"
+                className="hidden lg:inline-flex items-center justify-center h-7 w-7 rounded-lg text-slate-500 hover:bg-slate-100/80 hover:text-[#092342] transition cursor-pointer shrink-0"
+              >
+                {navPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
+              </button>
+            </div>
           </div>
 
           {/* PLATFORM Section */}
           <div>
-            <div className="px-2.5 mb-2 text-[10px] font-extrabold uppercase tracking-widest text-slate-500">
+            <div className={`px-2.5 mb-2 text-[10px] font-extrabold uppercase tracking-widest text-slate-500 ${!navPinned ? 'lg:hidden' : ''}`}>
               {isEn ? 'PLATFORM' : 'PLATEFORME'}
             </div>
             <nav className="space-y-1">
@@ -1598,7 +1634,10 @@ export default function LiecWorkspacePage() {
                       setActiveTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full rounded-xl px-3 py-2.5 text-xs font-bold flex items-center justify-between transition ${
+                    title={item.label}
+                    className={`relative w-full rounded-xl ${
+                      navPinned ? 'px-3 justify-between' : 'px-3 lg:px-0 justify-between lg:justify-center'
+                    } py-2.5 text-xs font-bold flex items-center transition ${
                       active
                         ? 'bg-[#d5f0e8] text-[#0c685a] font-extrabold'
                         : 'text-[#092342] hover:bg-slate-100/80'
@@ -1606,16 +1645,18 @@ export default function LiecWorkspacePage() {
                   >
                     <div className="flex items-center gap-3">
                       <Icon
-                        className={`w-4 h-4 ${
+                        className={`w-4 h-4 shrink-0 ${
                           active ? 'text-[#0c685a]' : 'text-slate-600'
                         }`}
                       />
-                      <span>{item.label}</span>
+                      <span className={!navPinned ? 'lg:hidden' : ''}>{item.label}</span>
                     </div>
 
                     {item.badge !== undefined && (
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold leading-none ${
+                          !navPinned ? 'lg:hidden' : ''
+                        } ${
                           item.badgeTone === 'gold'
                             ? 'bg-[#fde6b8] text-[#784e06]'
                             : 'bg-[#6ee7b7] text-[#064e3b]'
@@ -1634,7 +1675,7 @@ export default function LiecWorkspacePage() {
 
           {/* CONFIGURATION Section */}
           <div>
-            <div className="px-2.5 mb-2 text-[10px] font-extrabold uppercase tracking-widest text-slate-500">
+            <div className={`px-2.5 mb-2 text-[10px] font-extrabold uppercase tracking-widest text-slate-500 ${!navPinned ? 'lg:hidden' : ''}`}>
               {isEn ? 'CONFIGURATION' : 'CONFIGURATION'}
             </div>
             <nav className="space-y-1">
@@ -1648,7 +1689,10 @@ export default function LiecWorkspacePage() {
                       setActiveTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full rounded-xl px-3 py-2.5 text-xs font-bold flex items-center justify-between transition ${
+                    title={item.label}
+                    className={`relative w-full rounded-xl ${
+                      navPinned ? 'px-3 justify-between' : 'px-3 lg:px-0 justify-between lg:justify-center'
+                    } py-2.5 text-xs font-bold flex items-center transition ${
                       active
                         ? 'bg-[#d5f0e8] text-[#0c685a] font-extrabold'
                         : 'text-[#092342] hover:bg-slate-100/80'
@@ -1656,14 +1700,14 @@ export default function LiecWorkspacePage() {
                   >
                     <div className="flex items-center gap-3">
                       <Icon
-                        className={`w-4 h-4 ${
+                        className={`w-4 h-4 shrink-0 ${
                           active ? 'text-[#0c685a]' : 'text-slate-600'
                         }`}
                       />
-                      <span>{item.label}</span>
+                      <span className={!navPinned ? 'lg:hidden' : ''}>{item.label}</span>
                     </div>
                     {item.badge !== undefined && (
-                      <span className="rounded-full bg-[#ccf5e5] px-2 py-0.5 text-[10px] font-extrabold text-[#0c685a] leading-none">
+                      <span className={`rounded-full bg-[#ccf5e5] px-2 py-0.5 text-[10px] font-extrabold text-[#0c685a] leading-none ${!navPinned ? 'lg:hidden' : ''}`}>
                         {item.badge}
                       </span>
                     )}
@@ -1674,7 +1718,7 @@ export default function LiecWorkspacePage() {
           </div>
 
           {/* LIVE USER PRESENCE Section (Directly below Help, Support & Knowledge Base) */}
-          <div className="pt-2">
+          <div className={`pt-2 ${!navPinned ? 'lg:hidden' : ''}`}>
             <div className="px-2.5 mb-2.5 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-widest text-slate-500">
               <span className="flex items-center gap-1.5">
                 <span className="relative flex h-2 w-2">
@@ -1737,8 +1781,8 @@ export default function LiecWorkspacePage() {
         </div>
 
         {/* Bottom User Profile Box */}
-        <div className="p-3 border-t border-[#eef3f8]">
-          <div className="rounded-2xl border border-[#e6eef6] bg-[#f8fbff] p-2.5 flex items-center justify-between gap-2">
+        <div className={`${navPinned ? 'p-3' : 'p-3 lg:p-2'} border-t border-[#eef3f8]`}>
+          <div className={`rounded-2xl border border-[#e6eef6] bg-[#f8fbff] ${navPinned ? 'p-2.5 justify-between' : 'p-2.5 lg:p-1.5 lg:flex-col lg:justify-center'} flex items-center gap-2`}>
             <div className="flex items-center gap-2.5 min-w-0">
               <UserAvatar
                 userId={currentUser?.id}
@@ -1748,7 +1792,7 @@ export default function LiecWorkspacePage() {
                 avatarVersion={userAvatarState.avatar_updated_at}
                 size="md"
               />
-              <div className="min-w-0">
+              <div className={`min-w-0 ${!navPinned ? 'lg:hidden' : ''}`}>
                 <div className="text-xs font-extrabold text-[#092342] truncate">
                   {currentUser?.name || currentUser?.email || ''}
                 </div>
