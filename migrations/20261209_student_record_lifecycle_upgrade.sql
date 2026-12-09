@@ -7,12 +7,14 @@
 
 BEGIN;
 
--- 1. Two independent status dimensions
+-- 1. Two independent status dimensions (NULLABLE — no invented defaults for legacy records)
+--    New candidates receive Qualified / New strictly via the authorised qualification workflow.
+--    Existing historical records remain NULL (flagged for manual review) unless explicitly mapped.
 ALTER TABLE public.candidats
-  ADD COLUMN IF NOT EXISTS admission_status VARCHAR(64) DEFAULT 'Qualified';
+  ADD COLUMN IF NOT EXISTS admission_status VARCHAR(64);
 
 ALTER TABLE public.candidats
-  ADD COLUMN IF NOT EXISTS procedure_status VARCHAR(32) DEFAULT 'New';
+  ADD COLUMN IF NOT EXISTS procedure_status VARCHAR(32);
 
 -- 2. Consular appointment tracking (initial + second post-appeal preserved separately)
 ALTER TABLE public.candidats

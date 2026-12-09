@@ -262,15 +262,35 @@ test('Application rejected and Dropped / cancelled remain distinct with 2m reten
   assert.notEqual(blockedStorage.resultingStatus, 'PURGED');
 });
 
-// 10. Legacy status mapping flags uncertain statuses for manual review
-test('Legacy status mapping preserves known statuses and flags uncertain ones for manual review', () => {
+// 10. Legacy status mapping flags uncertain/empty statuses for manual review (never invents Qualified / New)
+test('Legacy status mapping preserves known statuses and never invents Qualified/New for unclassified records', () => {
   const known = mapLegacyCandidateStatuses({ statut: 'Visa obtenu', closure_status: 'CLOSED_COMPLETE' });
   assert.equal(known.admission_status, 'Visa obtained');
   assert.equal(known.procedure_status, 'Close complete');
   assert.equal(known.needs_manual_review, false);
 
+  const empty = mapLegacyCandidateStatuses({ statut: '' });
+  assert.equal(empty.admission_status, null);
+  assert.equal(empty.procedure_status, null);
+  assert.equal(empty.needs_manual_review, true);
+
   const unknown = mapLegacyCandidateStatuses({ statut: 'Statut personnalisé inconnu' });
+  assert.equal(unknown.admission_status, null);
+  assert.equal(unknown.procedure_status, null);
   assert.equal(unknown.needs_manual_review, true);
+});
+
+// 11. SQL migration regression guard: no invented DEFAULT 'Qualified' or DEFAULT 'New'
+import fs from 'node:fs';
+test('SQL migration leaves admission_status and procedure_status nullable without invented defaults', () => {
+  const sql = fs.readFileSync(
+    new URL('../migrations/20261209_student_record_lifecycle_upgrade.sql', import.meta.url),
+    'utf8'
+  );
+  assert.equal(sql.includes("DEFAULT 'Qualified'"), false);
+  assert.equal(sql.includes("DEFAULT 'New'"), false);
+  assert.ok(sql.includes('ADD COLUMN IF NOT EXISTS admission_status VARCHAR(64);'));
+  assert.ok(sql.includes('ADD COLUMN IF NOT EXISTS procedure_status VARCHAR(32);'));
 });
 
 console.log(`ALL STUDENT RECORD LIFECYCLE TESTS PASSED (${passed}/${passed})`);

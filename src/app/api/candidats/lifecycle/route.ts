@@ -8,8 +8,8 @@ import {
 } from '../../../../lib/studentLifecycle';
 
 async function ensureLifecycleSchema(db: any) {
-  await db.query(`ALTER TABLE public.candidats ADD COLUMN IF NOT EXISTS admission_status VARCHAR(64) DEFAULT 'Qualified'`).catch(() => {});
-  await db.query(`ALTER TABLE public.candidats ADD COLUMN IF NOT EXISTS procedure_status VARCHAR(32) DEFAULT 'New'`).catch(() => {});
+  await db.query(`ALTER TABLE public.candidats ADD COLUMN IF NOT EXISTS admission_status VARCHAR(64)`).catch(() => {});
+  await db.query(`ALTER TABLE public.candidats ADD COLUMN IF NOT EXISTS procedure_status VARCHAR(32)`).catch(() => {});
   await db.query(`ALTER TABLE public.candidats ADD COLUMN IF NOT EXISTS initial_consular_appointment_date VARCHAR(32)`).catch(() => {});
   await db.query(`ALTER TABLE public.candidats ADD COLUMN IF NOT EXISTS second_consular_appointment_date VARCHAR(32)`).catch(() => {});
   await db.query(`ALTER TABLE public.candidats ADD COLUMN IF NOT EXISTS visa_received_at TIMESTAMPTZ`).catch(() => {});
@@ -66,13 +66,15 @@ export async function GET(req: NextRequest) {
     );
 
     const cand = candRes.rows[0];
+    const needsManualReview = !cand.admission_status || !cand.procedure_status;
     return NextResponse.json({
       ok: true,
       ref,
       is_closed: isRecordClosed(cand),
+      needs_manual_review: needsManualReview,
       lifecycle: {
-        admission_status: cand.admission_status || 'Qualified',
-        procedure_status: cand.procedure_status || 'New',
+        admission_status: cand.admission_status ?? null,
+        procedure_status: cand.procedure_status ?? null,
         initial_consular_appointment_date: cand.initial_consular_appointment_date || null,
         second_consular_appointment_date: cand.second_consular_appointment_date || null,
         visa_received_at: cand.visa_received_at || null,

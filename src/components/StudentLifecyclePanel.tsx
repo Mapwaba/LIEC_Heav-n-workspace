@@ -135,24 +135,28 @@ export default function StudentLifecyclePanel({
             Student Lifecycle
           </span>
           <span
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#ccece2] bg-[#eefaf6] px-2.5 py-0.5 text-xs font-extrabold text-[#092342]"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${
+              lc?.admission_status
+                ? 'border-[#ccece2] bg-[#eefaf6] text-[#092342]'
+                : 'border-amber-200 bg-amber-50 text-amber-800'
+            }`}
             data-testid="admission-status-badge"
           >
-            <span className="text-[10px] font-bold uppercase text-[#0c685a]">Admission:</span>
-            {lc?.admission_status || 'Qualified'}
+            <span className="text-[10px] font-bold uppercase opacity-75">Admission:</span>
+            {lc?.admission_status || 'Unclassified (Manual Review)'}
           </span>
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${
               isClosed
                 ? 'border-rose-200 bg-rose-50 text-rose-800'
-                : lc?.procedure_status === 'On hold'
+                : !lc?.procedure_status || lc?.procedure_status === 'On hold'
                 ? 'border-amber-200 bg-amber-50 text-amber-800'
                 : 'border-emerald-200 bg-emerald-50 text-emerald-800'
             }`}
             data-testid="procedure-status-badge"
           >
             <span className="text-[10px] font-bold uppercase opacity-75">Procedure:</span>
-            {lc?.procedure_status || 'New'}
+            {lc?.procedure_status || 'Unclassified (Manual Review)'}
           </span>
           {lc?.retention_status && (
             <span

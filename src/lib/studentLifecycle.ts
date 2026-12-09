@@ -717,20 +717,25 @@ export function validateLifecycleTransition(
 
 /**
  * Safely maps legacy candidate statuses without guessing or destroying history.
+ * Unambiguous historical evidence maps to the corresponding lifecycle status;
+ * empty or uncertain legacy statuses return NULL and needs_manual_review = true
+ * so existing records NEVER receive invented Qualified / New statuses.
  */
 export function mapLegacyCandidateStatuses(legacy: {
   statut?: string | null;
   closure_status?: string | null;
 }): {
-  admission_status: AdmissionStatus;
-  procedure_status: ProcedureStatus;
+  admission_status: AdmissionStatus | null;
+  procedure_status: ProcedureStatus | null;
   needs_manual_review: boolean;
 } {
-  const s = (legacy.statut || '').toLowerCase();
-  let admission: AdmissionStatus = 'Qualified';
+  const s = (legacy.statut || '').trim().toLowerCase();
+  let admission: AdmissionStatus | null = null;
   let needsReview = false;
 
-  if (s.includes('visa obtenu') || s.includes('visa obtained')) admission = 'Visa obtained';
+  if (!s) {
+    needsReview = true;
+  } else if (s.includes('visa obtenu') || s.includes('visa obtained')) admission = 'Visa obtained';
   else if (s.includes('visa refus') || s.includes('visa reject')) admission = 'Visa rejected';
   else if (s.includes('recours') || s.includes('appeal')) admission = 'Visa appeal';
   else if (s.includes('rdv') || s.includes('appointment')) admission = 'Visa appointment scheduled';
@@ -745,13 +750,15 @@ export function mapLegacyCandidateStatuses(legacy: {
   else if (s.includes('webinaire') || s.includes('prépa') || s.includes('prepa')) admission = 'Webinaire in progress';
   else if (s.includes('rejet') || s.includes('rejected')) admission = 'Application rejected';
   else if (s.includes('abandon') || s.includes('drop') || s.includes('annul')) admission = 'Dropped / cancelled';
-  else if (s.includes('qualif') || !s) admission = 'Qualified';
+  else if (s.includes('qualif')) admission = 'Qualified';
   else needsReview = true;
 
-  let procedure: ProcedureStatus = 'In progress';
+  let procedure: ProcedureStatus | null = null;
   if (legacy.closure_status === 'CLOSED_COMPLETE') procedure = 'Close complete';
   else if (legacy.closure_status === 'CLOSED_INCOMPLETE') procedure = 'Close incomplete';
   else if (admission === 'Qualified') procedure = 'New';
+  else if (admission !== null) procedure = 'In progress';
+  else needsReview = true;
 
   return { admission_status: admission, procedure_status: procedure, needs_manual_review: needsReview };
 }
