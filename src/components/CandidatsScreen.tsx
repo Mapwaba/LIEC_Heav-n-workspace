@@ -1264,7 +1264,7 @@ export default function CandidatsScreen({
           <div className="px-6 py-3 bg-[#f6f9fc] border-b border-slate-200">
             <StudentLifecyclePanel
               candidateRef={selectedCandidat.ref}
-              isAdmin={userRole === 'admin'}
+              isAdmin={rolePreview === 'admin'}
               onLifecycleUpdated={() => onRefresh?.()}
             />
           </div>
