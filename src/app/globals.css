@@ -8,17 +8,71 @@
   --navy: #092342;
   --teal: #0c685a;
   --mint: #2dd4bf;
+  --mint-surface: #eefaf6;
+  --mint-surface-soft: #f0fdf9;
+  --mint-border: #ccece2;
+  --mint-text: #092342;
+  --sn-btn-bg: #ffffff;
+  --sn-btn-border: #cbd5e1;
+  --sn-btn-text: #0f3d4c;
   --gold: #f4be37;
   --bg: #f6f9fc;
 }
 
 body {
   margin: 0;
-  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
   background-color: #f6f9fc;
   color: #092342;
   -webkit-font-smoothing: antialiased;
   transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* ============================================================================
+   Workspace-Wide Light Mint Theme (Light Mode)
+   Replaces decorative dark navy/blue branding surfaces with approved light mint
+   while preserving semantic red/green/amber/info functional indicators.
+   ============================================================================ */
+html:not(.dark) .bg-\[\#092342\],
+html:not(.dark) .bg-\[\#002452\],
+html:not(.dark) .bg-\[\#0b2749\],
+html:not(.dark) .bg-\[\#12365a\],
+html:not(.dark) .bg-slate-900 {
+  background-color: var(--mint-surface) !important;
+  color: var(--mint-text) !important;
+  border-color: var(--mint-border) !important;
+}
+
+html:not(.dark) .bg-\[\#092342\] .text-white,
+html:not(.dark) .bg-\[\#002452\] .text-white,
+html:not(.dark) .bg-\[\#0b2749\] .text-white,
+html:not(.dark) .bg-\[\#12365a\] .text-white,
+html:not(.dark) .bg-slate-900 .text-white {
+  color: var(--mint-text) !important;
+}
+
+html:not(.dark) .bg-\[\#092342\] .text-slate-300,
+html:not(.dark) .bg-\[\#092342\] .text-slate-400,
+html:not(.dark) .bg-\[\#0b2749\] .text-slate-300,
+html:not(.dark) .bg-slate-900 .text-slate-300 {
+  color: #475569 !important;
+}
+
+html:not(.dark) .bg-\[\#092342\]:hover,
+html:not(.dark) .hover\:bg-\[\#12365a\]:hover {
+  background-color: #dff5ed !important;
+  color: var(--mint-text) !important;
+}
+
+/* Preserve white text on semantic functional buttons inside mint surfaces */
+html:not(.dark) .bg-emerald-600,
+html:not(.dark) .bg-emerald-700,
+html:not(.dark) .bg-\[\#0c685a\],
+html:not(.dark) .bg-rose-600,
+html:not(.dark) .bg-red-600 {
+  color: #ffffff !important;
 }
 
 /* ============================================================================
