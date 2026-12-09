@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import {
+  ADMISSION_STATUSES,
+  PROCEDURE_STATUSES,
+  CLOSING_CODES,
+  validateLifecycleTransition,
+  calculateRetentionSchedule,
+  evaluatePermanentDeletionSafeguard,
+  isRecordClosed,
+  mapLegacyCandidateStatuses,
+} from '../src/lib/studentLifecycle.ts';
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+  console.log(`  PASS: ${name}`);
+}
+
+console.log('Running LIEC Heav\'n Student Record Lifecycle Test Suite...');
+
+// 1. Exact status vocabularies
+test('Exact 16 Admission Statuses, 6 Procedure Statuses (no None), 5 Closing Codes', () => {
+  assert.equal(ADMISSION_STATUSES.length, 16);
+  assert.equal(PROCEDURE_STATUSES.length, 6);
+  assert.equal(PROCEDURE_STATUSES.includes('None'), false);
+  assert.equal(CLOSING_CODES.length, 5);
+  assert.ok(ADMISSION_STATUSES.includes('AVI Applied'));
+  assert.ok(ADMISSION_STATUSES.includes('AVI Accepted'));
+  assert.ok(ADMISSION_STATUSES.includes('AVI from parent'));
+  assert.ok(ADMISSION_STATUSES.includes('Accommodation applied'));
+  assert.ok(ADMISSION_STATUSES.includes('Accommodation validated'));
+  assert.ok(ADMISSION_STATUSES.includes('Dropped / cancelled'));
+  assert.ok(ADMISSION_STATUSES.includes('Application rejected'));
+});
+
+// 2. Qualification prerequisites
+test('Qualification blocks if any of the 3 mandatory conditions is missing, succeeds when all 3 met', () => {
+  const fail1 = validateLifecycleTransition({}, {
+    event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
+    eligibilityConfirmed: false, registrationCompleted: true, firstInstalmentVerified: true,
+  });
+  assert.equal(fail1.ok, false);
+
+  const fail2 = validateLifecycleTransition({}, {
+    event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
+    eligibilityConfirmed: true, registrationCompleted: false, firstInstalmentVerified: true,
+  });
+  assert.equal(fail2.ok, false);
+
+  const fail3 = validateLifecycleTransition({}, {
+    event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
+    eligibilityConfirmed: true, registrationCompleted: true, firstInstalmentVerified: false,
+  });
+  assert.equal(fail3.ok, false);
+
+  const ok = validateLifecycleTransition({}, {
+    event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
+    eligibilityConfirmed: true, registrationCompleted: true, firstInstalmentVerified: true,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.nextAdmissionStatus, 'Qualified');
+  assert.equal(ok.nextProcedureStatus, 'New');
+});
+
+// 3. Status independence: School admitted + On hold -> School fees confirmed -> In progress (keeps School admitted)
+test('Status independence: School admitted + On hold -> School fees confirmed preserves Admission Status', () => {
+  const adm = validateLifecycleTransition(
+    { admission_status: 'Webinaire in progress', procedure_status: 'In progress' },
+    { event: 'SCHOOL_ADMITTED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false }
+  );
+  assert.equal(adm.ok, true);
+  assert.equal(adm.nextAdmissionStatus, 'School admitted');
+  assert.equal(adm.nextProcedureStatus, 'On hold');
+
+  const paid = validateLifecycleTransition(
+    { admission_status: 'School admitted', procedure_status: 'On hold' },
+    { event: 'SCHOOL_FEES_CONFIRMED', actorEmail: 'finance@liec.com', actorRole: 'Finance Officer', isAdmin: false }
+  );
+  assert.equal(paid.ok, true);
+  assert.equal(paid.nextAdmissionStatus, 'School admitted');
+  assert.equal(paid.nextProcedureStatus, 'In progress');
+});
+
+// 4. AVI Dual Routes: Partner route vs Parent-funded Admin route
+test('AVI Partner route requires partnerConfirmed; Parent route requires Admin + parentCapacityVerified', () => {
+  const noPartner = validateLifecycleTransition(
+    { admission_status: 'AVI Applied', procedure_status: 'In progress' },
+    { event: 'AVI_PARTNER_ACCEPTED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false, partnerConfirmed: false }
+  );
+  assert.equal(noPartner.ok, false);
+
+  const okPartner = validateLifecycleTransition(
+    { admission_status: 'AVI Applied', procedure_status: 'In progress' },
+    { event: 'AVI_PARTNER_ACCEPTED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false, partnerConfirmed: true }
+  );
+  assert.equal(okPartner.ok, true);
+  assert.equal(okPartner.nextAdmissionStatus, 'AVI Accepted');
+
+  const nonAdminParent = validateLifecycleTransition(
+    { admission_status: 'API obtained', procedure_status: 'In progress' },
+    { event: 'AVI_PARENT_VALIDATED', actorEmail: 'sec@liec.com', actorRole: 'Secretary', isAdmin: false, parentCapacityVerified: true }
+  );
+  assert.equal(nonAdminParent.ok, false);
+  assert.equal(nonAdminParent.code, 'FORBIDDEN');
+
+  const adminParent = validateLifecycleTransition(
+    { admission_status: 'API obtained', procedure_status: 'In progress' },
+    { event: 'AVI_PARENT_VALIDATED', actorEmail: 'admin@liec.com', actorRole: 'Admin', isAdmin: true, parentCapacityVerified: true }
+  );
+  assert.equal(adminParent.ok, true);
+  assert.equal(adminParent.nextAdmissionStatus, 'AVI from parent');
+});
+
+// 5. Accommodation validation requires partner confirmation or Admin approval
+test('Accommodation validated blocked without partner confirmation or Admin approval', () => {
+  const blocked = validateLifecycleTransition(
+    { admission_status: 'Accommodation applied', procedure_status: 'In progress' },
+    { event: 'ACCOMMODATION_VALIDATED', actorEmail: 'sec@liec.com', actorRole: 'Secretary', isAdmin: false }
+  );
+  assert.equal(blocked.ok, false);
+
+  const okPartner = validateLifecycleTransition(
+    { admission_status: 'Accommodation applied', procedure_status: 'In progress' },
+    { event: 'ACCOMMODATION_VALIDATED', actorEmail: 'sec@liec.com', actorRole: 'Secretary', isAdmin: false, partnerConfirmed: true }
+  );
+  assert.equal(okPartner.ok, true);
+  assert.equal(okPartner.nextAdmissionStatus, 'Accommodation validated');
+});
+
+// 6. Visa appointment, rejection, appeal, second appointment preserving initial date
+test('Visa appointment requires date; appeal success requires 2nd date and preserves initial date', () => {
+  const noDate = validateLifecycleTransition(
+    { admission_status: 'Accommodation validated', procedure_status: 'In progress' },
+    { event: 'VISA_APPOINTMENT_SCHEDULED', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false }
+  );
+  assert.equal(noDate.ok, false);
+
+  const firstAppt = validateLifecycleTransition(
+    { admission_status: 'Accommodation validated', procedure_status: 'In progress' },
+    { event: 'VISA_APPOINTMENT_SCHEDULED', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false, consularAppointmentDate: '2026-06-15' }
+  );
+  assert.equal(firstAppt.ok, true);
+  assert.equal(firstAppt.updates.initial_consular_appointment_date, '2026-06-15');
+
+  const appealOk = validateLifecycleTransition(
+    { admission_status: 'Visa appeal', procedure_status: 'In progress', initial_consular_appointment_date: '2026-06-15' },
+    { event: 'VISA_APPEAL_SUCCEEDED', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false, consularAppointmentDate: '2026-08-20' }
+  );
+  assert.equal(appealOk.ok, true);
+  assert.equal(appealOk.nextAdmissionStatus, 'Visa appointment scheduled');
+  assert.equal(appealOk.updates.second_consular_appointment_date, '2026-08-20');
+  assert.equal(appealOk.updates.initial_consular_appointment_date, undefined); // initial date preserved
+});
+
+// 7. Successful closure: Visa obtained does NOT auto-close; requires visa receipt + closing code + notes; 2m retention
+test('Visa obtained does not auto-close; Close complete requires visa receipt, closing code, notes & 2-month retention', () => {
+  const visaObtained = validateLifecycleTransition(
+    { admission_status: 'Visa appointment scheduled', procedure_status: 'In progress' },
+    { event: 'VISA_OBTAINED', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false }
+  );
+  assert.equal(visaObtained.ok, true);
+  assert.equal(visaObtained.nextProcedureStatus, 'In progress'); // NOT closed
+
+  const closeWithoutReceipt = validateLifecycleTransition(
+    { admission_status: 'Visa obtained', procedure_status: 'In progress' },
+    {
+      event: 'CASE_CLOSED_COMPLETE', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false,
+      visaReceivedConfirmed: false, closingCode: 'Closed complete', closingNotes: 'Student received visa.',
+    }
+  );
+  assert.equal(closeWithoutReceipt.ok, false);
+  assert.equal(closeWithoutReceipt.code, 'VISA_RECEIPT_REQUIRED');
+
+  const closeTime = new Date('2026-09-01T10:00:00Z');
+  const closeOk = validateLifecycleTransition(
+    { admission_status: 'Visa obtained', procedure_status: 'Received', visa_received_at: '2026-09-01T09:00:00Z' },
+    {
+      event: 'CASE_CLOSED_COMPLETE', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false,
+      closingCode: 'Closed complete', closingNotes: 'Student confirmed physical visa receipt.', now: closeTime,
+    }
+  );
+  assert.equal(closeOk.ok, true);
+  assert.equal(closeOk.nextProcedureStatus, 'Close complete');
+  assert.equal(closeOk.updates.deletion_due_at, '2026-11-01T10:00:00.000Z'); // +2 months
+});
+
+// 8. Incomplete closure (7m archive, 18m deletion from closure), Closed-record protection, Reopening & new 18m clock
+test('Close incomplete: 7m archive, 18m deletion from closure; closed-record protection; reopening starts new 18m clock', () => {
+  const t1 = new Date('2026-01-10T12:00:00Z');
+  const closed1 = validateLifecycleTransition(
+    { admission_status: 'Visa appeal', procedure_status: 'In progress' },
+    {
+      event: 'VISA_APPEAL_FAILED', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false,
+      closingCode: 'Closed incomplete', closingNotes: 'Consular appeal rejected.', now: t1,
+    }
+  );
+  assert.equal(closed1.ok, true);
+  assert.equal(closed1.nextProcedureStatus, 'Close incomplete');
+  assert.equal(closed1.updates.archive_due_at, '2026-08-10T12:00:00.000Z'); // +7 months
+  assert.equal(closed1.updates.deletion_due_at, '2027-07-10T12:00:00.000Z'); // +18 months from closure
+
+  // Closed-record read-only protection
+  assert.equal(isRecordClosed(closed1.updates), true);
+  const blockedEdit = validateLifecycleTransition(closed1.updates, {
+    event: 'CAMPUS_FRANCE_SUBMITTED', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false,
+  });
+  assert.equal(blockedEdit.ok, false);
+  assert.equal(blockedEdit.code, 'RECORD_CLOSED');
+
+  // Reopen requires Admin + >=10-char reason
+  const reopenNonAdmin = validateLifecycleTransition(closed1.updates, {
+    event: 'CASE_REOPENED', actorEmail: 'sec@liec.com', actorRole: 'Secretary', isAdmin: false,
+    reopenReason: 'New consular evidence submitted by student.',
+  });
+  assert.equal(reopenNonAdmin.ok, false);
+  assert.equal(reopenNonAdmin.code, 'FORBIDDEN');
+
+  const reopened = validateLifecycleTransition(closed1.updates, {
+    event: 'CASE_REOPENED', actorEmail: 'admin@liec.com', actorRole: 'Admin', isAdmin: true,
+    reopenReason: 'New consular evidence submitted by student.',
+    now: new Date('2026-03-01T12:00:00Z'),
+  });
+  assert.equal(reopened.ok, true);
+  assert.equal(reopened.nextProcedureStatus, 'In progress');
+  assert.equal(reopened.updates.deletion_due_at, null);
+
+  // Subsequent incomplete closure starts a brand new 18-month clock
+  const t2 = new Date('2026-05-15T12:00:00Z');
+  const closed2 = validateLifecycleTransition(reopened.updates, {
+    event: 'CASE_CLOSED_INCOMPLETE', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false,
+    closingCode: 'Closed by advisor', closingNotes: 'Student discontinued after reopening.', now: t2,
+  });
+  assert.equal(closed2.ok, true);
+  assert.equal(closed2.updates.deletion_due_at, '2027-11-15T12:00:00.000Z'); // +18 months from t2
+});
+
+// 9. Application rejected vs Dropped / cancelled (distinct, 2-month retention) & DRC legal safeguard
+test('Application rejected and Dropped / cancelled remain distinct with 2m retention & DRC deletion safeguard', () => {
+  const t = new Date('2026-04-01T00:00:00Z');
+  const rej = calculateRetentionSchedule({ outcome: 'APPLICATION_REJECTED', eventTimestamp: t, now: t });
+  const drop = calculateRetentionSchedule({ outcome: 'DROPPED_CANCELLED', eventTimestamp: t, now: t });
+  assert.equal(rej.deletion_due_at, '2026-06-01T00:00:00.000Z');
+  assert.equal(drop.deletion_due_at, '2026-06-01T00:00:00.000Z');
+
+  // DRC legal safeguard blocks permanent deletion if REQUIRES_REVIEW
+  const blockedLegal = evaluatePermanentDeletionSafeguard({
+    record: { deletion_due_at: '2026-06-01T00:00:00.000Z', legal_review_status: 'REQUIRES_REVIEW' },
+    storageDeletionVerified: true,
+    now: new Date('2026-07-01T00:00:00Z'),
+  });
+  assert.equal(blockedLegal.allowed, false);
+  assert.equal(blockedLegal.resultingStatus, 'REQUIRES_LEGAL_REVIEW');
+
+  // Partial storage deletion failure blocks PURGED state
+  const blockedStorage = evaluatePermanentDeletionSafeguard({
+    record: { deletion_due_at: '2026-06-01T00:00:00.000Z', legal_review_status: 'APPROVED_FOR_DELETION' },
+    storageDeletionVerified: false,
+    now: new Date('2026-07-01T00:00:00Z'),
+  });
+  assert.equal(blockedStorage.allowed, false);
+  assert.notEqual(blockedStorage.resultingStatus, 'PURGED');
+});
+
+// 10. Legacy status mapping flags uncertain statuses for manual review
+test('Legacy status mapping preserves known statuses and flags uncertain ones for manual review', () => {
+  const known = mapLegacyCandidateStatuses({ statut: 'Visa obtenu', closure_status: 'CLOSED_COMPLETE' });
+  assert.equal(known.admission_status, 'Visa obtained');
+  assert.equal(known.procedure_status, 'Close complete');
+  assert.equal(known.needs_manual_review, false);
+
+  const unknown = mapLegacyCandidateStatuses({ statut: 'Statut personnalisé inconnu' });
+  assert.equal(unknown.needs_manual_review, true);
+});
+
+console.log(`ALL STUDENT RECORD LIFECYCLE TESTS PASSED (${passed}/${passed})`);

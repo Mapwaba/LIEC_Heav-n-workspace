@@ -3,6 +3,7 @@ import { getDb, withTransaction } from '../../../lib/db';
 import { authenticateServerRequest, evaluateModuleAccess, applyFieldLevelAcl } from '../../../lib/rbac';
 import { allocateCandidatRef } from '../../../lib/referenceAllocator';
 import { emitStudentRecordUpdatedEvent } from '../../../lib/collaborationSchema';
+import { isRecordClosed } from '../../../lib/studentLifecycle';
 
 function corsHeaders() {
   return {
@@ -428,6 +429,17 @@ export async function PUT(req: NextRequest) {
     }
     const cand = existingRes.rows[0];
 
+    // Closed-record read-only protection (server-side enforcement)
+    if (isRecordClosed(cand)) {
+      return NextResponse.json(
+        {
+          error: 'This student record is closed and read-only. Only Section D (Comments & Communications) is editable unless an authorised reopening is performed.',
+          code: 'RECORD_CLOSED',
+        },
+        { status: 409, headers: corsHeaders() }
+      );
+    }
+
     // Optimistic Concurrency Control: Check version conflict
     const expectedVersion = body.version !== undefined ? Number(body.version) : undefined;
     if (expectedVersion !== undefined && cand.version !== undefined && cand.version !== expectedVersion) {
@@ -817,6 +829,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === 'add_voeu') {
+      if (isRecordClosed(cand)) {
+        return NextResponse.json(
+          {
+            error: 'This student record is closed and read-only. Only Section D (Comments & Communications) is editable.',
+            code: 'RECORD_CLOSED',
+          },
+          { status: 409, headers: corsHeaders() }
+        );
+      }
       const voeux = JSON.parse(cand.voeux_json || '[]');
       const newVoeu = {
         code: (body.code || 'MDS').slice(0, 4).toUpperCase(),
