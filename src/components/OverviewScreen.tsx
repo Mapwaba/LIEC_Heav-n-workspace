@@ -870,14 +870,14 @@ export default function OverviewScreen({
             </span>
             <span className="text-slate-400">Updated in real-time</span>
           </div>
-          <h1 className="text-2xl sm:text-[28px] lg:text-[30px] font-bold tracking-tight text-[#092342] leading-snug">
+          <h1 className="liec-welcome-title text-[22.5px] sm:text-[26.5px] lg:text-[28.5px] font-bold tracking-tight text-[#111827] leading-snug">
             {isEn ? (
               <>
-                Hi <span className="font-extrabold text-[#0c685a]">{resolvedFirstName || 'there'}</span>, welcome back to your LIEC Heav’n workspace!
+                Hi <span className="liec-keep-bold font-bold text-[#0c685a]">{resolvedFirstName || 'there'}</span>, welcome back to your LIEC Heav’n workspace!
               </>
             ) : (
               <>
-                Bonjour <span className="font-extrabold text-[#0c685a]">{resolvedFirstName || 'à vous'}</span>, bienvenue dans votre espace LIEC Heav’n !
+                Bonjour <span className="liec-keep-bold font-bold text-[#0c685a]">{resolvedFirstName || 'à vous'}</span>, bienvenue dans votre espace LIEC Heav’n !
               </>
             )}
           </h1>

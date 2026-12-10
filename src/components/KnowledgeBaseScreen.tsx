@@ -1324,7 +1324,7 @@ export function KnowledgeBaseScreen({
           <span className="inline-block rounded-full bg-[#d8f6ea] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[#0c685a] mb-2">
             {isEn ? 'OFFICIAL WORKSPACE MANUAL & KNOWLEDGE BASE' : 'MANUEL OPÉRATIONNEL & BASE DE CONNAISSANCES'}
           </span>
-          <h1 className="text-[28px] sm:text-[32px] font-extrabold text-[#092342] leading-tight">
+          <h1 className="liec-kb-title text-[26.5px] sm:text-[30px] font-bold text-[#111827] leading-tight">
             Heav’n Knows Better KB
           </h1>
           <p className="mt-1 text-sm text-slate-500 max-w-3xl">
