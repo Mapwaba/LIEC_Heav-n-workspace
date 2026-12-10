@@ -648,7 +648,7 @@ export default function DemandesScreen({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 max-w-[1280px] mx-auto w-full">
       {/* Top Header */}
       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
         <div>
