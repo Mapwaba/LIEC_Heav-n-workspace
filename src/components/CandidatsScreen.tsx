@@ -1126,15 +1126,17 @@ export default function CandidatsScreen({
               {isAuthorizedToEdit && (
                 <button
                   type="button"
+                  disabled={isRecordClosed(selectedCandidat)}
                   onClick={() => {
+                    if (isRecordClosed(selectedCandidat)) return;
                     if (onOpenAccommodationCreation) {
                       onOpenAccommodationCreation(selectedCandidat.ref);
                     } else {
                       onNotify(`Opening Accommodation Request form for ${selectedCandidat.full_name}...`);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
-                  title="Initiate Accommodation Reservation for this student"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer disabled:opacity-45 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                  title={isRecordClosed(selectedCandidat) ? 'Read-only: Record is closed' : 'Initiate Accommodation Reservation for this student'}
                 >
                   <Home className="w-3.5 h-3.5 text-[#0c685a]" />
                   <span>{isEn ? '+ New Accommodation' : '+ Nouveau Logement'}</span>
@@ -1145,15 +1147,17 @@ export default function CandidatsScreen({
               {isAuthorizedToEdit && (
                 <button
                   type="button"
+                  disabled={isRecordClosed(selectedCandidat)}
                   onClick={() => {
+                    if (isRecordClosed(selectedCandidat)) return;
                     if (onOpenAviCreation) {
                       onOpenAviCreation(selectedCandidat.ref);
                     } else {
                       onNotify(`Opening AVI Desk for ${selectedCandidat.full_name}...`);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
-                  title="Initiate AVI blocked-account request for this student"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer disabled:opacity-45 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                  title={isRecordClosed(selectedCandidat) ? 'Read-only: Record is closed' : 'Initiate AVI blocked-account request for this student'}
                 >
                   <Euro className="w-3.5 h-3.5 text-[#0c685a]" />
                   <span>+ New AVI</span>
@@ -1178,14 +1182,14 @@ export default function CandidatsScreen({
                 </button>
               ) : null}
 
-              {/* Save / Update Action (Green Emphasis Retained) */}
+              {/* Save / Update Action (Green Emphasis Retained, Disabled/Greyed Out when Closed) */}
               {isAuthorizedToEdit && (
                 <button
                   type="button"
                   onClick={handleSaveOrUpdateRecord}
-                  disabled={isSaving}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition disabled:opacity-50 cursor-pointer"
-                  title="Save modifications and refresh record"
+                  disabled={isSaving || isRecordClosed(selectedCandidat)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition disabled:opacity-45 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed cursor-pointer"
+                  title={isRecordClosed(selectedCandidat) ? 'Read-only: Record is closed' : 'Save modifications and refresh record'}
                 >
                   {isSaving ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />

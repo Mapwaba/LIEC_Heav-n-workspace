@@ -7,6 +7,7 @@ import {
   calculateRetentionSchedule,
   evaluatePermanentDeletionSafeguard,
   isRecordClosed,
+  checkCandidateClosedInDb,
   mapLegacyCandidateStatuses,
 } from '../src/lib/studentLifecycle.ts';
 
@@ -292,6 +293,37 @@ test('SQL migration leaves admission_status and procedure_status nullable withou
   assert.equal(sql.includes("DEFAULT 'New'"), false);
   assert.ok(sql.includes('ADD COLUMN IF NOT EXISTS admission_status VARCHAR(64);'));
   assert.ok(sql.includes('ADD COLUMN IF NOT EXISTS procedure_status VARCHAR(32);'));
+});
+
+// 12. Related-list HTTP 409 RECORD_CLOSED enforcement & Section D / Admin Reopen exceptions
+test('Related-list endpoints enforce HTTP 409 RECORD_CLOSED across AVI, Accommodation, and Candidats (with add_note & Admin reopen exceptions)', async () => {
+  const mockDbClosedComplete = { query: async () => ({ rows: [{ procedure_status: 'Close complete', closure_status: 'CLOSED_COMPLETE' }] }) };
+  const mockDbClosedIncomplete = { query: async () => ({ rows: [{ procedure_status: 'Close incomplete', closure_status: 'CLOSED_INCOMPLETE' }] }) };
+  const mockDbOpen = { query: async () => ({ rows: [{ procedure_status: 'In progress', closure_status: null }] }) };
+
+  assert.equal((await checkCandidateClosedInDb(mockDbClosedComplete, 'CAND-001')).closed, true);
+  assert.equal((await checkCandidateClosedInDb(mockDbClosedIncomplete, 'CAND-002')).closed, true);
+  assert.equal((await checkCandidateClosedInDb(mockDbOpen, 'CAND-003')).closed, false);
+
+  // Verify Admin reopening works on BOTH Close complete and Close incomplete, setting Procedure Status -> In progress & preserving Admission Status
+  const reopenComplete = validateLifecycleTransition(
+    { admission_status: 'Visa obtained', procedure_status: 'Close complete', closure_status: 'CLOSED_COMPLETE', closed_at: '2026-10-01T00:00:00Z' },
+    { event: 'CASE_REOPENED', actorEmail: 'admin@liec.com', actorRole: 'Admin', isAdmin: true, reopenReason: 'Admin reopening closed complete case for correction.' }
+  );
+  assert.equal(reopenComplete.ok, true);
+  assert.equal(reopenComplete.nextAdmissionStatus, 'Visa obtained');
+  assert.equal(reopenComplete.nextProcedureStatus, 'In progress');
+
+  // Verify route files wire RECORD_CLOSED (409) and add_note / reopen_student exceptions
+  const aviRoute = fs.readFileSync(new URL('../src/app/api/avi/route.ts', import.meta.url), 'utf8');
+  const accRoute = fs.readFileSync(new URL('../src/app/api/accommodation/route.ts', import.meta.url), 'utf8');
+  const accSendRoute = fs.readFileSync(new URL('../src/app/api/accommodation/send/route.ts', import.meta.url), 'utf8');
+  const candRoute = fs.readFileSync(new URL('../src/app/api/candidats/route.ts', import.meta.url), 'utf8');
+
+  assert.ok(aviRoute.includes("code: 'RECORD_CLOSED'"));
+  assert.ok(accRoute.includes("code: 'RECORD_CLOSED'"));
+  assert.ok(accSendRoute.includes("code: 'RECORD_CLOSED'"));
+  assert.ok(candRoute.includes("action !== 'add_note' && action !== 'reopen_student'"));
 });
 
 console.log(`ALL STUDENT RECORD LIFECYCLE TESTS PASSED (${passed}/${passed})`);
