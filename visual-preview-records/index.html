@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LIEC Heav’n — Student Record-Centred Visual Preview</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --forest: #0f241e;
+      --forest-border: #244038;
+      --mint-surface: #eefaf6;
+      --mint-border: #ccece2;
+      --mint-accent: #0c685a;
+      --canvas: #f6f9fc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text-primary: #111827;
+      --text-secondary: #374151;
+      --text-muted: #6b7280;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      font-weight: 400;
+      background: var(--canvas);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell { display: flex; min-height: 100vh; }
+
+    /* Persistent Left Navigator (Current LIEC Forest-Green / Mint Identity) */
+    aside.sidebar {
+      width: 228px;
+      background: var(--forest);
+      border-right: 1px solid var(--forest-border);
+      color: #f0f7f4;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .brand {
+      padding: 15px 14px;
+      border-bottom: 1px solid var(--forest-border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: var(--mint-surface);
+      color: var(--mint-accent);
+      display: grid;
+      place-items: center;
+      font-weight: 600;
+      font-size: 12.5px;
+    }
+    .nav-wrap { padding: 14px 10px; flex: 1; }
+    .nav-label {
+      font-size: 10px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #829e95;
+      padding: 0 10px 6px;
+    }
+    .nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 11px;
+      margin-bottom: 4px;
+      border: none;
+      border-radius: 9px;
+      background: transparent;
+      color: #d7e7e2;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+    }
+    .nav-item:hover { background: rgba(238, 250, 246, 0.09); }
+    .nav-item.active { background: var(--mint-surface); color: var(--text-primary); }
+    .nav-count {
+      font-size: 10.5px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(45, 212, 191, 0.2);
+      color: #a7f3d0;
+    }
+    .nav-item.active .nav-count { background: var(--mint-border); color: var(--mint-accent); }
+    .sidebar-foot {
+      padding: 12px 14px;
+      border-top: 1px solid var(--forest-border);
+      font-size: 11px;
+      color: #829e95;
+    }
+
+    .col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+    /* Top Bar */
+    header.topbar {
+      height: 54px;
+      background: var(--forest);
+      border-bottom: 1px solid var(--forest-border);
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #f0f7f4;
+      position: sticky;
+      top: 0;
+      z-index: 15;
+    }
+    .preview-badge {
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--mint-surface);
+      color: var(--mint-accent);
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    main.workspace {
+      flex: 1;
+      padding: 20px 24px;
+      max-width: 1360px;
+      width: 100%;
+    }
+
+    .page-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .page-title { font-size: 17.5px; font-weight: 600; margin: 0; color: var(--text-primary); }
+    .page-sub { font-size: 12px; color: var(--text-muted); margin: 2px 0 0; }
+
+    /* Preserved Analytics Strip */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .kpi-title { font-size: 11.5px; color: var(--text-muted); }
+    .kpi-num { font-size: 20px; font-weight: 500; color: var(--text-primary); margin-top: 2px; }
+
+    /* Preserved Filters & Search Bar */
+    .filter-bar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 400;
+      cursor: pointer;
+    }
+    .pill.active {
+      background: var(--mint-surface);
+      border-color: var(--mint-accent);
+      color: var(--mint-accent);
+      font-weight: 500;
+    }
+    .search-input {
+      width: 260px;
+      max-width: 100%;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid #cbd5e1;
+      font-family: inherit;
+      font-size: 12.5px;
+      color: var(--text-primary);
+    }
+
+    /* Record-Centred Layout: Compact Selector List + Spacious Main Form */
+    .record-layout {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .list-panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .list-head {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: #f8fafc;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+    .list-row {
+      width: 100%;
+      text-align: left;
+      padding: 11px 14px;
+      border: none;
+      border-bottom: 1px solid #f1f5f9;
+      background: #ffffff;
+      cursor: pointer;
+      display: block;
+    }
+    .list-row:hover { background: #f8fafc; }
+    .list-row.selected {
+      background: var(--mint-surface);
+      border-left: 3px solid var(--mint-accent);
+    }
+    .row-name { font-size: 13px; font-weight: 400; color: var(--text-primary); }
+    .row-meta { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+
+    /* Record-Centred Main Form (Visual Priority) */
+    .record-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .record-header {
+      background: var(--mint-surface);
+      border-bottom: 1px solid var(--mint-border);
+      padding: 15px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .record-name { font-size: 16px; font-weight: 600; color: var(--text-primary); }
+    .record-sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+    .record-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .btn {
+      padding: 6px 12px;
+      border-radius: 7px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f3d4c;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: #f8fafc; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; background: #f1f5f9; color: #94a3b8; }
+    .btn-save { background: #0c685a; border-color: #0c685a; color: #ffffff; }
+    .btn-save:hover:not(:disabled) { background: #095347; }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      padding: 0 16px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    .tab {
+      padding: 10px 12px;
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tab.active { color: var(--mint-accent); border-bottom-color: var(--mint-accent); }
+
+    .record-body { padding: 20px; }
+    .section-title {
+      font-size: 12px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+      padding-bottom: 6px;
+      margin: 0 0 12px;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .field label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+    }
+    .field input,
+    .field select,
+    .field textarea {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 7px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 400;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      background: #f1f5f9;
+      color: #334155;
+    }
+    .badge-mint { background: var(--mint-surface); color: var(--mint-accent); border: 1px solid var(--mint-border); }
+    .badge-amber { background: #fef3c7; color: #92400e; }
+    .badge-rose { background: #ffe4e6; color: #9f1239; }
+
+    @media (max-width: 980px) {
+      .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .record-layout { grid-template-columns: 1fr; }
+      .form-grid { grid-template-columns: 1fr; }
+      aside.sidebar { width: 190px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div>
+        <div class="brand">
+          <div class="brand-mark">LH</div>
+          <div>
+            <div style="font-size:13px; font-weight:600; color:#f0f7f4;">LIEC Heav’n</div>
+            <div style="font-size:10.5px; color:#9cbab0;">Record Preview</div>
+          </div>
+        </div>
+        <div class="nav-wrap">
+          <div class="nav-label">In-Scope Modules</div>
+          <button class="nav-item active" id="navCandidates" onclick="switchModule('candidates')">
+            <span>Candidates &amp; Files</span>
+            <span class="nav-count">4</span>
+          </button>
+          <button class="nav-item" id="navApplications" onclick="switchModule('applications')">
+            <span>Received Applications</span>
+            <span class="nav-count">4</span>
+          </button>
+        </div>
+      </div>
+      <div class="sidebar-foot">
+        Visual Preview Only • Synthetic Data<br />Zero Production Connection
+      </div>
+    </aside>
+
+    <div class="col">
+      <header class="topbar">
+        <span class="preview-badge">● LIEC Heav’n — Student Record-Centred Visual Preview (Synthetic Data)</span>
+        <span style="font-size:12px; color:#b6c9c2;">Demo Advisor • No Login Required</span>
+      </header>
+
+      <main class="workspace" id="workspaceRoot"></main>
+    </div>
+  </div>
+
+  <script>
+    const CANDIDATES = [
+      {
+        ref: 'DEMO-CAND-001',
+        name: 'Amélie Kabasele',
+        email: 'amelie.kabasele@demo.liec.local',
+        phone: '+243 81 000 1101',
+        country: 'DR Congo (Kinshasa)',
+        parent: 'Patrick Kabasele',
+        parentPhone: '+243 81 000 9101',
+        school: 'MyDigitalSchool Lyon',
+        program: 'Bachelor Webmarketing & Social Media',
+        intake: '2027–2028',
+        admission: 'Awaiting school-fee deposit',
+        procedure: 'On hold',
+        consularDate: '2027-06-18',
+        advisor: 'Claire M.',
+        docs: ['Passport Copy (Verified)', 'School Admission Letter', 'Baccalaureate Transcript'],
+        history: ['2026-12-09 — Admission Status set to Awaiting school-fee deposit (Procedure → On hold)', '2026-12-05 — Qualified from Application #DEMO-APP-201'],
+        comments: ['2026-12-09 (Claire M.): Waiting for school-fee deposit confirmation from parent.']
+      },
+      {
+        ref: 'DEMO-CAND-002',
+        name: 'Jean-Luc Mbuyi',
+        email: 'jeanluc.mbuyi@demo.liec.local',
+        phone: '+243 82 000 2202',
+        country: 'DR Congo (Lubumbashi)',
+        parent: 'Henriette Mbuyi',
+        parentPhone: '+243 82 000 9202',
+        school: 'ISCOM Lyon',
+        program: 'Programme Grande École — Communication',
+        intake: '2027–2028',
+        admission: 'Visa obtained',
+        procedure: 'Close complete',
+        consularDate: '2027-05-12',
+        advisor: 'Marc D.',
+        docs: ['Passport Copy', 'Visa VLS-TS Copy', 'AVI Acceptance Certificate'],
+        history: ['2026-12-08 — Record closed as Close complete (Visa receipt confirmed)', '2026-12-01 — Visa obtained recorded'],
+        comments: ['2026-12-08 (Marc D.): Student confirmed physical visa receipt.']
+      },
+      {
+        ref: 'DEMO-CAND-003',
+        name: 'Grace Lukusa',
+        email: 'grace.lukusa@demo.liec.local',
+        phone: '+243 89 000 3303',
+        country: 'DR Congo (Kinshasa)',
+        parent: 'Joseph Lukusa',
+        parentPhone: '+243 89 000 9303',
+        school: 'ESMES Business School',
+        program: 'MBA Management & Finance',
+        intake: '2027–2028',
+        admission: 'Visa appeal',
+        procedure: 'Close incomplete',
+        consularDate: '2027-04-22',
+        advisor: 'Claire M.',
+        docs: ['Passport Copy', 'Consular Appeal Letter'],
+        history: ['2026-12-07 — Record closed as Close incomplete'],
+        comments: ['2026-12-07 (Claire M.): Consular appeal unsuccessful.']
+      },
+      {
+        ref: 'DEMO-CAND-004',
+        name: 'Patrick Ntumba',
+        email: 'patrick.ntumba@demo.liec.local',
+        phone: '+243 84 000 4404',
+        country: 'DR Congo (Kinshasa)',
+        parent: 'Solange Ntumba',
+        parentPhone: '+243 84 000 9404',
+        school: 'IHECF Lyon',
+        program: 'DCG — Comptabilité & Gestion',
+        intake: '2027–2028',
+        admission: 'AVI Applied',
+        procedure: 'In progress',
+        consularDate: '—',
+        advisor: 'Marc D.',
+        docs: ['Passport Copy', 'AVI Partner Application Form'],
+        history: ['2026-12-09 — AVI Applied submitted to partner'],
+        comments: ['2026-12-09 (Marc D.): Awaiting AVI partner confirmation.']
+      }
+    ];
+
+    const APPLICATIONS = [
+      {
+        ref: '#DEMO-APP-201',
+        name: 'Nadine Tshiala',
+        email: 'nadine.tshiala@demo.liec.local',
+        phone: '+243 81 000 5501',
+        source: 'Public Website (France Prépa)',
+        school: 'IPAC Bachelor Factory Lyon',
+        program: 'Bachelor Commerce & Marketing',
+        status: 'New',
+        receivedAt: '2026-12-10 01:15',
+        budget: '€9,200 / year',
+        advisor: 'Claire M.',
+        eligibility: 'Pending review',
+        docs: ['Online Application Form', 'Transcripts (PDF)'],
+        history: ['2026-12-10 — Received via Public Website Intake'],
+        comments: ['2026-12-10 (System): Application queued for initial eligibility review.']
+      },
+      {
+        ref: '#DEMO-APP-202',
+        name: 'David Ilunga',
+        email: 'david.ilunga@demo.liec.local',
+        phone: '+243 82 000 5502',
+        source: 'Office Direct Registration',
+        school: 'MBway Lyon',
+        program: 'MBA Management International Business',
+        status: 'In Progress',
+        receivedAt: '2026-12-09 15:40',
+        budget: '€10,500 / year',
+        advisor: 'Marc D.',
+        eligibility: 'Eligible (Verified)',
+        docs: ['ID Copy', 'Bachelor Diploma', 'CV'],
+        history: ['2026-12-09 — Eligibility verified by Marc D.'],
+        comments: ['2026-12-09 (Marc D.): Awaiting first instalment verification for qualification.']
+      },
+      {
+        ref: '#DEMO-APP-203',
+        name: 'Esther Kalala',
+        email: 'esther.kalala@demo.liec.local',
+        phone: '+243 89 000 5503',
+        source: 'Public Website (France Prépa)',
+        school: 'École Internationale Tunon Lyon',
+        program: 'Bachelor Tourisme & Événementiel',
+        status: 'Qualified',
+        receivedAt: '2026-12-08 11:20',
+        budget: '€8,900 / year',
+        advisor: 'Claire M.',
+        eligibility: 'Qualified → Candidate Created',
+        docs: ['ID Copy', 'First Instalment Receipt', 'Registration Form'],
+        history: ['2026-12-08 — Qualified and converted to Candidate Record'],
+        comments: ['2026-12-08 (Claire M.): All three qualification conditions satisfied.']
+      },
+      {
+        ref: '#DEMO-APP-204',
+        name: 'Samuel Kasongo',
+        email: 'samuel.kasongo@demo.liec.local',
+        phone: '+243 84 000 5504',
+        source: 'Public Website (France Prépa)',
+        school: 'ESMES Business School',
+        program: 'Bachelor Management & Stratégie',
+        status: 'New',
+        receivedAt: '2026-12-10 00:30',
+        budget: '€9,800 / year',
+        advisor: 'Unassigned',
+        eligibility: 'Pending review',
+        docs: ['Online Application Form'],
+        history: ['2026-12-10 — Received via Public Website Intake'],
+        comments: ['2026-12-10 (System): Awaiting advisor assignment.']
+      }
+    ];
+
+    let state = {
+      module: 'candidates',
+      candFilter: 'All',
+      appFilter: 'All',
+      search: '',
+      selectedCandRef: 'DEMO-CAND-001',
+      selectedAppRef: '#DEMO-APP-201',
+      tab: 'personal'
+    };
+
+    function switchModule(mod) {
+      state.module = mod;
+      state.search = '';
+      state.tab = 'personal';
+      document.getElementById('navCandidates').classList.toggle('active', mod === 'candidates');
+      document.getElementById('navApplications').classList.toggle('active', mod === 'applications');
+      render();
+    }
+
+    function renderCandidates() {
+      const filtered = CANDIDATES.filter(c => {
+        if (state.candFilter === 'Active' && (c.procedure === 'Close complete' || c.procedure === 'Close incomplete')) return false;
+        if (state.candFilter === 'Close complete' && c.procedure !== 'Close complete') return false;
+        if (state.candFilter === 'Close incomplete' && c.procedure !== 'Close incomplete') return false;
+        if (state.search && !(c.name + c.ref + c.school + c.program).toLowerCase().includes(state.search.toLowerCase())) return false;
+        return true;
+      });
+      const sel = CANDIDATES.find(c => c.ref === state.selectedCandRef) || filtered[0] || CANDIDATES[0];
+      const closed = sel.procedure === 'Close complete' || sel.procedure === 'Close incomplete';
+
+      let bodyHtml = '';
+      if (state.tab === 'personal') {
+        bodyHtml = `
+          <div class="section-title">A. Personal &amp; Lifecycle Status</div>
+          <div class="form-grid">
+            <div class="field"><label>Student Full Name</label><input value="${sel.name}" ${closed?'disabled':''} /></div>
+            <div class="field"><label>Reference</label><input value="${sel.ref}" disabled /></div>
+            <div class="field"><label>Email Address</label><input value="${sel.email}" ${closed?'disabled':''} /></div>
+            <div class="field"><label>Phone / WhatsApp</label><input value="${sel.phone}" ${closed?'disabled':''} /></div>
+            <div class="field"><label>Admission Status</label><input value="${sel.admission}" ${closed?'disabled':''} /></div>
+            <div class="field"><label>Procedure Status</label><input value="${sel.procedure}" ${closed?'disabled':''} /></div>
+          </div>
+          <div class="section-title">B. Parent / Tutor Information</div>
+          <div class="form-grid">
+            <div class="field"><label>Parent / Tutor Name</label><input value="${sel.parent}" ${closed?'disabled':''} /></div>
+            <div class="field"><label>Parent Phone</label><input value="${sel.parentPhone}" ${closed?'disabled':''} /></div>
+          </div>
+        `;
+      } else if (state.tab === 'academic') {
+        bodyHtml = `
+          <div class="section-title">C. Academic Intake &amp; Consular Visa</div>
+          <div class="form-grid">
+            <div class="field"><label>Partner School</label><input value="${sel.school}" ${closed?'disabled':''} /></div>
+            <div class="field"><label>Programme</label><input value="${sel.program}" ${closed?'disabled':''} /></div>
+            <div class="field"><label>Academic Intake</label><input value="${sel.intake}" ${closed?'disabled':''} /></div>
+            <div class="field"><label>Consular Appointment Date</label><input value="${sel.consularDate}" ${closed?'disabled':''} /></div>
+          </div>
+        `;
+      } else if (state.tab === 'docs') {
+        bodyHtml = `
+          <div class="section-title">Documents &amp; Files</div>
+          ${sel.docs.map(d => `<div style="padding:8px 10px; border:1px solid #e2e8f0; border-radius:7px; margin-bottom:6px;">📄 ${d}</div>`).join('')}
+        `;
+      } else if (state.tab === 'history') {
+        bodyHtml = `
+          <div class="section-title">Activities &amp; Audit History</div>
+          ${sel.history.map(h => `<div style="padding:8px 10px; border:1px solid #e2e8f0; border-radius:7px; margin-bottom:6px; background:#f8fafc;">${h}</div>`).join('')}
+        `;
+      } else {
+        bodyHtml = `
+          <div class="section-title">D. Comments &amp; Communications (Always Editable)</div>
+          <div style="display:flex; gap:8px; margin-bottom:10px;">
+            <input id="candComment" placeholder="Add a communication note..." style="flex:1; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px;" />
+            <button class="btn btn-save" onclick="postCandComment('${sel.ref}')">Post</button>
+          </div>
+          ${sel.comments.map(c => `<div style="padding:8px 10px; border:1px solid #e2e8f0; border-radius:7px; margin-bottom:6px; background:#f8fafc;">${c}</div>`).join('')}
+        `;
+      }
+
+      return `
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">Candidates &amp; Files</h1>
+            <p class="page-sub">Existing KPIs and filters preserved above; selected student record presented as the visual centrepiece.</p>
+          </div>
+        </div>
+
+        <div class="kpi-strip">
+          <div class="kpi-card"><div class="kpi-title">Total Students</div><div class="kpi-num">${CANDIDATES.length}</div></div>
+          <div class="kpi-card"><div class="kpi-title">Active Students</div><div class="kpi-num">${CANDIDATES.filter(c=>c.procedure!=='Close complete'&&c.procedure!=='Close incomplete').length}</div></div>
+          <div class="kpi-card"><div class="kpi-title">Closed Complete</div><div class="kpi-num">${CANDIDATES.filter(c=>c.procedure==='Close complete').length}</div></div>
+          <div class="kpi-card"><div class="kpi-title">Closed Incomplete</div><div class="kpi-num">${CANDIDATES.filter(c=>c.procedure==='Close incomplete').length}</div></div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="filter-pills">
+            ${['All','Active','Close complete','Close incomplete'].map(f =>
+              `<button class="pill ${state.candFilter===f?'active':''}" onclick="state.candFilter='${f}'; render();">${f}</button>`
+            ).join('')}
+          </div>
+          <input class="search-input" value="${state.search}" oninput="state.search=this.value; render();" placeholder="Search student name, ref, school..." />
+        </div>
+
+        <div class="record-layout">
+          <div class="list-panel">
+            <div class="list-head">Students (${filtered.length})</div>
+            ${filtered.map(c => `
+              <button class="list-row ${c.ref===sel.ref?'selected':''}" onclick="state.selectedCandRef='${c.ref}'; state.tab='personal'; render();">
+                <div class="row-name">${c.name}</div>
+                <div class="row-meta">${c.ref} • ${c.admission}</div>
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="record-card">
+            <div class="record-header">
+              <div>
+                <div class="record-name">${sel.name} <span style="font-weight:400; color:#4b5563;">(${sel.ref})</span></div>
+                <div class="record-sub">${sel.school} • ${sel.program} • Advisor: ${sel.advisor}</div>
+              </div>
+              <div class="record-actions">
+                <span class="badge ${closed?'badge-rose':'badge-mint'}">${sel.procedure}</span>
+                <button class="btn btn-save" ${closed?'disabled':''}>Update / Save</button>
+              </div>
+            </div>
+            <div class="tabs">
+              <button class="tab ${state.tab==='personal'?'active':''}" onclick="state.tab='personal'; render();">Personal &amp; Parent</button>
+              <button class="tab ${state.tab==='academic'?'active':''}" onclick="state.tab='academic'; render();">Academic &amp; Visa</button>
+              <button class="tab ${state.tab==='docs'?'active':''}" onclick="state.tab='docs'; render();">Documents (${sel.docs.length})</button>
+              <button class="tab ${state.tab==='history'?'active':''}" onclick="state.tab='history'; render();">Activities &amp; History</button>
+              <button class="tab ${state.tab==='comments'?'active':''}" onclick="state.tab='comments'; render();">Comments (${sel.comments.length})</button>
+            </div>
+            <div class="record-body">${bodyHtml}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderApplications() {
+      const filtered = APPLICATIONS.filter(a => {
+        if (state.appFilter !== 'All' && a.status !== state.appFilter) return false;
+        if (state.search && !(a.name + a.ref + a.school + a.program).toLowerCase().includes(state.search.toLowerCase())) return false;
+        return true;
+      });
+      const sel = APPLICATIONS.find(a => a.ref === state.selectedAppRef) || filtered[0] || APPLICATIONS[0];
+
+      let bodyHtml = '';
+      if (state.tab === 'personal') {
+        bodyHtml = `
+          <div class="section-title">Applicant Information</div>
+          <div class="form-grid">
+            <div class="field"><label>Applicant Full Name</label><input value="${sel.name}" /></div>
+            <div class="field"><label>Application Reference</label><input value="${sel.ref}" disabled /></div>
+            <div class="field"><label>Email Address</label><input value="${sel.email}" /></div>
+            <div class="field"><label>Phone / WhatsApp</label><input value="${sel.phone}" /></div>
+            <div class="field"><label>Submission Source</label><input value="${sel.source}" disabled /></div>
+            <div class="field"><label>Assigned Advisor</label><input value="${sel.advisor}" /></div>
+          </div>
+        `;
+      } else if (state.tab === 'academic') {
+        bodyHtml = `
+          <div class="section-title">Academic &amp; Partner School</div>
+          <div class="form-grid">
+            <div class="field"><label>Partner School</label><input value="${sel.school}" /></div>
+            <div class="field"><label>Programme</label><input value="${sel.program}" /></div>
+            <div class="field"><label>Declared Annual Budget</label><input value="${sel.budget}" /></div>
+            <div class="field"><label>Eligibility &amp; Qualification</label><input value="${sel.eligibility}" disabled /></div>
+          </div>
+        `;
+      } else if (state.tab === 'docs') {
+        bodyHtml = `
+          <div class="section-title">Submitted Documents</div>
+          ${sel.docs.map(d => `<div style="padding:8px 10px; border:1px solid #e2e8f0; border-radius:7px; margin-bottom:6px;">📄 ${d}</div>`).join('')}
+        `;
+      } else if (state.tab === 'history') {
+        bodyHtml = `
+          <div class="section-title">Application History</div>
+          ${sel.history.map(h => `<div style="padding:8px 10px; border:1px solid #e2e8f0; border-radius:7px; margin-bottom:6px; background:#f8fafc;">${h}</div>`).join('')}
+        `;
+      } else {
+        bodyHtml = `
+          <div class="section-title">Comments &amp; Communications</div>
+          <div style="display:flex; gap:8px; margin-bottom:10px;">
+            <input id="appComment" placeholder="Add an internal note..." style="flex:1; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px;" />
+            <button class="btn btn-save" onclick="postAppComment('${sel.ref}')">Post</button>
+          </div>
+          ${sel.comments.map(c => `<div style="padding:8px 10px; border:1px solid #e2e8f0; border-radius:7px; margin-bottom:6px; background:#f8fafc;">${c}</div>`).join('')}
+        `;
+      }
+
+      return `
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">Received Applications</h1>
+            <p class="page-sub">Existing application analytics and status filters preserved; selected application presented in the same record-centred layout.</p>
+          </div>
+        </div>
+
+        <div class="kpi-strip">
+          <div class="kpi-card"><div class="kpi-title">New in 24H</div><div class="kpi-num">${APPLICATIONS.filter(a=>a.status==='New').length}</div></div>
+          <div class="kpi-card"><div class="kpi-title">To Qualify</div><div class="kpi-num">${APPLICATIONS.filter(a=>a.status!=='Qualified').length}</div></div>
+          <div class="kpi-card"><div class="kpi-title">Eligibility Rate</div><div class="kpi-num">84%</div></div>
+          <div class="kpi-card"><div class="kpi-title">Avg Response Time</div><div class="kpi-num">3.2h</div></div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="filter-pills">
+            ${['All','New','In Progress','Qualified'].map(f =>
+              `<button class="pill ${state.appFilter===f?'active':''}" onclick="state.appFilter='${f}'; render();">${f}</button>`
+            ).join('')}
+          </div>
+          <input class="search-input" value="${state.search}" oninput="state.search=this.value; render();" placeholder="Search applicant name, ref, school..." />
+        </div>
+
+        <div class="record-layout">
+          <div class="list-panel">
+            <div class="list-head">Applications (${filtered.length})</div>
+            ${filtered.map(a => `
+              <button class="list-row ${a.ref===sel.ref?'selected':''}" onclick="state.selectedAppRef='${a.ref}'; state.tab='personal'; render();">
+                <div class="row-name">${a.name}</div>
+                <div class="row-meta">${a.ref} • ${a.status}</div>
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="record-card">
+            <div class="record-header">
+              <div>
+                <div class="record-name">${sel.name} <span style="font-weight:400; color:#4b5563;">(${sel.ref})</span></div>
+                <div class="record-sub">${sel.school} • ${sel.program} • Received ${sel.receivedAt}</div>
+              </div>
+              <div class="record-actions">
+                <span class="badge ${sel.status==='Qualified'?'badge-mint':'badge-amber'}">${sel.status}</span>
+                <button class="btn btn-save">Qualify / Update</button>
+              </div>
+            </div>
+            <div class="tabs">
+              <button class="tab ${state.tab==='personal'?'active':''}" onclick="state.tab='personal'; render();">Applicant Information</button>
+              <button class="tab ${state.tab==='academic'?'active':''}" onclick="state.tab='academic'; render();">Academic &amp; Eligibility</button>
+              <button class="tab ${state.tab==='docs'?'active':''}" onclick="state.tab='docs'; render();">Documents (${sel.docs.length})</button>
+              <button class="tab ${state.tab==='history'?'active':''}" onclick="state.tab='history'; render();">History</button>
+              <button class="tab ${state.tab==='comments'?'active':''}" onclick="state.tab='comments'; render();">Comments (${sel.comments.length})</button>
+            </div>
+            <div class="record-body">${bodyHtml}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function postCandComment(ref) {
+      const el = document.getElementById('candComment');
+      if (!el || !el.value.trim()) return;
+      CANDIDATES.find(c => c.ref === ref).comments.unshift('Just now (Demo Advisor): ' + el.value.trim());
+      render();
+    }
+    function postAppComment(ref) {
+      const el = document.getElementById('appComment');
+      if (!el || !el.value.trim()) return;
+      APPLICATIONS.find(a => a.ref === ref).comments.unshift('Just now (Demo Advisor): ' + el.value.trim());
+      render();
+    }
+
+    function render() {
+      document.getElementById('workspaceRoot').innerHTML =
+        state.module === 'candidates' ? renderCandidates() : renderApplications();
+    }
+
+    render();
+  </script>
+</body>
+</html>
