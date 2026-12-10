@@ -1,3 +1,4 @@
+import { isRecordClosed } from '../../../../lib/studentLifecycle';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getDb } from '@/lib/db';
@@ -158,6 +159,15 @@ export async function POST(req: NextRequest) {
           error: `Integrity error: Linked student record (${studentRef}) could not be found in the database.`,
         },
         { status: 400 }
+      );
+    }
+    if (isRecordClosed(studentRes.rows[0])) {
+      return NextResponse.json(
+        {
+          error: `Student record ${studentRef} is closed and read-only. Accommodation requests cannot be sent while the record is closed.`,
+          code: 'RECORD_CLOSED',
+        },
+        { status: 409 }
       );
     }
     const student = studentRes.rows[0];

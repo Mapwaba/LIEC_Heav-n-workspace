@@ -1,3 +1,4 @@
+import { checkCandidateClosedInDb } from '../../../lib/studentLifecycle';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import {
@@ -68,6 +69,10 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     const studentRef = (body.student_ref || '').trim();
+    const postClosed = await checkCandidateClosedInDb(db, studentRef);
+    if (postClosed.closed) {
+      return NextResponse.json({ error: postClosed.error, code: 'RECORD_CLOSED' }, { status: 409 });
+    }
     if (!studentRef) {
       return NextResponse.json(
         { error: 'Student reference (student_ref) is required.' },
@@ -247,6 +252,10 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: `Request ${ref} not found.` }, { status: 404 });
     }
     const existing = existingRes.rows[0];
+    const patchClosed = await checkCandidateClosedInDb(db, existing.student_ref);
+    if (patchClosed.closed) {
+      return NextResponse.json({ error: patchClosed.error, code: 'RECORD_CLOSED' }, { status: 409 });
+    }
     const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 19);
     const history = JSON.parse(existing.history_json || '[]');
 

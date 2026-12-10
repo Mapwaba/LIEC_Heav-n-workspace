@@ -798,6 +798,17 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Candidat introuvable' }, { status: 404, headers: corsHeaders() });
     }
 
+    // Closed-record server-side guard: only Section D (add_note) and Admin reopening (reopen_student) are permitted on closed records
+    if (isRecordClosed(cand) && action !== 'add_note' && action !== 'reopen_student') {
+      return NextResponse.json(
+        {
+          error: 'This student record is closed and read-only. Only Section D (Comments & Communications) is editable unless an authorised Admin reopens the record.',
+          code: 'RECORD_CLOSED',
+        },
+        { status: 409, headers: corsHeaders() }
+      );
+    }
+
     if (action === 'add_note') {
       const notes = JSON.parse(cand.notes_json || '[]');
       const newNote = {

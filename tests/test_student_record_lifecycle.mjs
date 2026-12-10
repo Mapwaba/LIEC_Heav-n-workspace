@@ -7,6 +7,7 @@ import {
   calculateRetentionSchedule,
   evaluatePermanentDeletionSafeguard,
   isRecordClosed,
+  checkCandidateClosedInDb,
   mapLegacyCandidateStatuses,
 } from '../src/lib/studentLifecycle.ts';
 
@@ -20,11 +21,12 @@ function test(name, fn) {
 console.log('Running LIEC Heav\'n Student Record Lifecycle Test Suite...');
 
 // 1. Exact status vocabularies
-test('Exact 16 Admission Statuses, 6 Procedure Statuses (no None), 5 Closing Codes', () => {
-  assert.equal(ADMISSION_STATUSES.length, 16);
+test('Exact 17 Admission Statuses (incl. Awaiting school-fee deposit), 6 Procedure Statuses (no None), 5 Closing Codes', () => {
+  assert.equal(ADMISSION_STATUSES.length, 17);
   assert.equal(PROCEDURE_STATUSES.length, 6);
   assert.equal(PROCEDURE_STATUSES.includes('None'), false);
   assert.equal(CLOSING_CODES.length, 5);
+  assert.ok(ADMISSION_STATUSES.includes('Awaiting school-fee deposit'));
   assert.ok(ADMISSION_STATUSES.includes('AVI Applied'));
   assert.ok(ADMISSION_STATUSES.includes('AVI Accepted'));
   assert.ok(ADMISSION_STATUSES.includes('AVI from parent'));
@@ -63,22 +65,22 @@ test('Qualification blocks if any of the 3 mandatory conditions is missing, succ
   assert.equal(ok.nextProcedureStatus, 'New');
 });
 
-// 3. Status independence: School admitted + On hold -> School fees confirmed -> In progress (keeps School admitted)
-test('Status independence: School admitted + On hold -> School fees confirmed preserves Admission Status', () => {
-  const adm = validateLifecycleTransition(
-    { admission_status: 'Webinaire in progress', procedure_status: 'In progress' },
-    { event: 'SCHOOL_ADMITTED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false }
+// 3. Status independence: Awaiting school-fee deposit -> On hold -> School fees confirmed -> In progress (preserves Admission Status)
+test('Status independence: Awaiting school-fee deposit sets On hold; deposit confirmation sets In progress without overwriting Admission Status', () => {
+  const awaiting = validateLifecycleTransition(
+    { admission_status: 'School admitted', procedure_status: 'In progress' },
+    { event: 'AWAITING_SCHOOL_FEE_DEPOSIT', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false }
   );
-  assert.equal(adm.ok, true);
-  assert.equal(adm.nextAdmissionStatus, 'School admitted');
-  assert.equal(adm.nextProcedureStatus, 'On hold');
+  assert.equal(awaiting.ok, true);
+  assert.equal(awaiting.nextAdmissionStatus, 'Awaiting school-fee deposit');
+  assert.equal(awaiting.nextProcedureStatus, 'On hold');
 
   const paid = validateLifecycleTransition(
-    { admission_status: 'School admitted', procedure_status: 'On hold' },
+    { admission_status: 'Awaiting school-fee deposit', procedure_status: 'On hold' },
     { event: 'SCHOOL_FEES_CONFIRMED', actorEmail: 'finance@liec.com', actorRole: 'Finance Officer', isAdmin: false }
   );
   assert.equal(paid.ok, true);
-  assert.equal(paid.nextAdmissionStatus, 'School admitted');
+  assert.equal(paid.nextAdmissionStatus, 'Awaiting school-fee deposit');
   assert.equal(paid.nextProcedureStatus, 'In progress');
 });
 
@@ -291,6 +293,37 @@ test('SQL migration leaves admission_status and procedure_status nullable withou
   assert.equal(sql.includes("DEFAULT 'New'"), false);
   assert.ok(sql.includes('ADD COLUMN IF NOT EXISTS admission_status VARCHAR(64);'));
   assert.ok(sql.includes('ADD COLUMN IF NOT EXISTS procedure_status VARCHAR(32);'));
+});
+
+// 12. Related-list HTTP 409 RECORD_CLOSED enforcement & Section D / Admin Reopen exceptions
+test('Related-list endpoints enforce HTTP 409 RECORD_CLOSED across AVI, Accommodation, and Candidats (with add_note & Admin reopen exceptions)', async () => {
+  const mockDbClosedComplete = { query: async () => ({ rows: [{ procedure_status: 'Close complete', closure_status: 'CLOSED_COMPLETE' }] }) };
+  const mockDbClosedIncomplete = { query: async () => ({ rows: [{ procedure_status: 'Close incomplete', closure_status: 'CLOSED_INCOMPLETE' }] }) };
+  const mockDbOpen = { query: async () => ({ rows: [{ procedure_status: 'In progress', closure_status: null }] }) };
+
+  assert.equal((await checkCandidateClosedInDb(mockDbClosedComplete, 'CAND-001')).closed, true);
+  assert.equal((await checkCandidateClosedInDb(mockDbClosedIncomplete, 'CAND-002')).closed, true);
+  assert.equal((await checkCandidateClosedInDb(mockDbOpen, 'CAND-003')).closed, false);
+
+  // Verify Admin reopening works on BOTH Close complete and Close incomplete, setting Procedure Status -> In progress & preserving Admission Status
+  const reopenComplete = validateLifecycleTransition(
+    { admission_status: 'Visa obtained', procedure_status: 'Close complete', closure_status: 'CLOSED_COMPLETE', closed_at: '2026-10-01T00:00:00Z' },
+    { event: 'CASE_REOPENED', actorEmail: 'admin@liec.com', actorRole: 'Admin', isAdmin: true, reopenReason: 'Admin reopening closed complete case for correction.' }
+  );
+  assert.equal(reopenComplete.ok, true);
+  assert.equal(reopenComplete.nextAdmissionStatus, 'Visa obtained');
+  assert.equal(reopenComplete.nextProcedureStatus, 'In progress');
+
+  // Verify route files wire RECORD_CLOSED (409) and add_note / reopen_student exceptions
+  const aviRoute = fs.readFileSync(new URL('../src/app/api/avi/route.ts', import.meta.url), 'utf8');
+  const accRoute = fs.readFileSync(new URL('../src/app/api/accommodation/route.ts', import.meta.url), 'utf8');
+  const accSendRoute = fs.readFileSync(new URL('../src/app/api/accommodation/send/route.ts', import.meta.url), 'utf8');
+  const candRoute = fs.readFileSync(new URL('../src/app/api/candidats/route.ts', import.meta.url), 'utf8');
+
+  assert.ok(aviRoute.includes("code: 'RECORD_CLOSED'"));
+  assert.ok(accRoute.includes("code: 'RECORD_CLOSED'"));
+  assert.ok(accSendRoute.includes("code: 'RECORD_CLOSED'"));
+  assert.ok(candRoute.includes("action !== 'add_note' && action !== 'reopen_student'"));
 });
 
 console.log(`ALL STUDENT RECORD LIFECYCLE TESTS PASSED (${passed}/${passed})`);

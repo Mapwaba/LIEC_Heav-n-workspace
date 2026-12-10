@@ -1,3 +1,4 @@
+import { checkCandidateClosedInDb } from '../../../lib/studentLifecycle';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { enforceRbac } from '@/lib/rbac';
@@ -77,6 +78,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+    const closedCheck = await checkCandidateClosedInDb(db, body.student_ref || body.candidate_ref);
+    if (closedCheck.closed) {
+      return NextResponse.json({ error: closedCheck.error, code: 'RECORD_CLOSED' }, { status: 409 });
+    }
     const partnerId = (body.partner_id || 'yimmiline').toLowerCase();
 
     const passportId = String(body.student_id_doc || body.passport_number || '').trim().toUpperCase();
@@ -456,6 +461,19 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json();
+
+    // Closed-record server-side guard for AVI mutations
+    const patchTargetRef = String(body.ref || '').trim();
+    if (patchTargetRef) {
+      const aviLink = await db.query('SELECT student_ref FROM public.avi_requests WHERE ref = $1', [patchTargetRef]).catch(() => ({ rows: [] }));
+      const linkedStudentRef = aviLink.rows?.[0]?.student_ref;
+      if (linkedStudentRef) {
+        const patchClosed = await checkCandidateClosedInDb(db, linkedStudentRef);
+        if (patchClosed.closed) {
+          return NextResponse.json({ error: patchClosed.error, code: 'RECORD_CLOSED' }, { status: 409 });
+        }
+      }
+    }
 
     // Independent Admin AVI Decision Channel (does not overwrite or falsify partner_decision)
     if (body.action === 'admin_decision') {

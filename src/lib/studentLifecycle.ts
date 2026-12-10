@@ -17,6 +17,7 @@ export const ADMISSION_STATUSES = [
   'Qualified',
   'Webinaire in progress',
   'School admitted',
+  'Awaiting school-fee deposit',
   'Campus France file submitted',
   'API obtained',
   'AVI Applied',
@@ -77,6 +78,7 @@ export type LifecycleEventType =
   | 'QUALIFIED'
   | 'WEBINAIRE_STARTED'
   | 'SCHOOL_ADMITTED'
+  | 'AWAITING_SCHOOL_FEE_DEPOSIT'
   | 'SCHOOL_FEES_CONFIRMED'
   | 'CAMPUS_FRANCE_SUBMITTED'
   | 'API_OBTAINED'
@@ -171,6 +173,29 @@ export function isRecordClosed(record: CandidateLifecycleRecord): boolean {
     record.closure_status === 'CLOSED_COMPLETE' ||
     record.closure_status === 'CLOSED_INCOMPLETE'
   );
+}
+
+/**
+ * Reusable server-side guard for related-list endpoints (AVI, Accommodation, Documents, Activities).
+ * Returns { closed: true, error } when the parent student record is Close complete or Close incomplete.
+ */
+export async function checkCandidateClosedInDb(
+  db: { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> },
+  candidateRef?: string | null
+): Promise<{ closed: boolean; error?: string }> {
+  const ref = (candidateRef || '').trim();
+  if (!ref) return { closed: false };
+  const res = await db.query(
+    'SELECT procedure_status, closure_status FROM public.candidats WHERE ref = $1',
+    [ref]
+  );
+  if (res.rows.length > 0 && isRecordClosed(res.rows[0])) {
+    return {
+      closed: true,
+      error: `Student record ${ref} is closed and read-only. Related-list mutations are blocked until an authorised Admin reopens the record.`,
+    };
+  }
+  return { closed: false };
 }
 
 /**
@@ -399,16 +424,21 @@ export function validateLifecycleTransition(
       return buildSuccess('School admitted', 'On hold');
     }
 
+    case 'AWAITING_SCHOOL_FEE_DEPOSIT': {
+      // Awaiting school-fee deposit automatically sets Procedure Status -> On hold
+      return buildSuccess('Awaiting school-fee deposit', 'On hold');
+    }
+
     case 'SCHOOL_FEES_CONFIRMED': {
-      if (prevAdm !== 'School admitted') {
+      if (prevAdm !== 'School admitted' && prevAdm !== 'Awaiting school-fee deposit') {
         return {
           ok: false,
           code: 'INVALID_STATE',
-          error: 'School fees confirmation requires Admission Status to be School admitted.',
+          error: 'School fees confirmation requires Admission Status to be School admitted or Awaiting school-fee deposit.',
         };
       }
-      // Preserves Admission Status = 'School admitted', moves Procedure Status -> 'In progress'
-      return buildSuccess('School admitted', 'In progress', {}, { school_fees_confirmed: true });
+      // Preserves Admission Status without overwriting it; moves Procedure Status -> 'In progress'
+      return buildSuccess(prevAdm as AdmissionStatus, 'In progress', {}, { school_fees_confirmed: true });
     }
 
     case 'CAMPUS_FRANCE_SUBMITTED': {
@@ -674,11 +704,11 @@ export function validateLifecycleTransition(
           error: 'Forbidden: Only authorised Admin users may reopen a closed student record.',
         };
       }
-      if (current.procedure_status === 'Close complete' || current.closure_status === 'CLOSED_COMPLETE') {
+      if (!closed) {
         return {
           ok: false,
-          code: 'CANNOT_REOPEN_COMPLETE',
-          error: 'Only Close incomplete cases may be reopened through the standard reopening workflow.',
+          code: 'RECORD_NOT_CLOSED',
+          error: 'Only closed records (Close complete or Close incomplete) may be reopened.',
         };
       }
       const reason = (payload.reopenReason || '').trim();
@@ -702,7 +732,7 @@ export function validateLifecycleTransition(
           archive_due_at: null,
           deletion_due_at: null,
         },
-        { previous_closed_at: current.closed_at || null, reopen_reason: reason }
+        { previous_closed_at: current.closed_at || null, previous_procedure_status: prevProc, reopen_reason: reason }
       );
     }
 
