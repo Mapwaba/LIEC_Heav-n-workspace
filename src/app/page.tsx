@@ -172,9 +172,14 @@ export default function LiecWorkspacePage() {
 
   // Real-Time Presence & Live Collaboration State
   const [connectedUsers, setConnectedUsers] = useState<Array<{
+    id?: number;
+    user_id?: string;
     name: string;
+    initials?: string;
     role: string;
     status: 'online' | 'idle' | 'offline';
+    has_avatar?: boolean;
+    avatar_updated_at?: string | null;
     activity?: string;
   }>>([]);
   const [activeCollaborators, setActiveCollaborators] = useState<Record<string, Array<{
