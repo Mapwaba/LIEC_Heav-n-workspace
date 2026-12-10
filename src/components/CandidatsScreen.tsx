@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ESMES_BACHELOR_PROGRAMS, ESMES_MASTER_PROGRAMS } from '@/lib/partnerSchools';
 import { usePersistentUrlParam } from '@/lib/urlFilterState';
 import RecordPresenceAvatars, { type RecordViewerItem } from '@/components/RecordPresenceAvatars';
-import StudentLifecyclePanel from '@/components/StudentLifecyclePanel';
+import { ADMISSION_STATUSES, PROCEDURE_STATUSES, isRecordClosed } from '@/lib/studentLifecycle';
 import {
   Users,
   GraduationCap,
@@ -1197,7 +1197,7 @@ export default function CandidatsScreen({
               )}
 
               {/* Close Complete / Close Incomplete (ServiceNow Neutral, Positioned Beside Delete) */}
-              {isAuthorizedToEdit && !selectedCandidat.closure_status && (
+              {isAuthorizedToEdit && !isRecordClosed(selectedCandidat) && (
                 <>
                   <button
                     type="button"
@@ -1244,6 +1244,48 @@ export default function CandidatsScreen({
                 </>
               )}
 
+              {/* Admin-Only Reopen Button (Visible only when closed, positioned in normal record action bar) */}
+              {isAdmin && isRecordClosed(selectedCandidat) && (
+                <button
+                  type="button"
+                  data-testid="record-action-reopen"
+                  onClick={async () => {
+                    const reason = window.prompt(
+                      isEn
+                        ? 'Enter mandatory reopening reason (minimum 10 characters):'
+                        : 'Motif de réouverture obligatoire (minimum 10 caractères) :'
+                    );
+                    if (!reason || reason.trim().length < 10) {
+                      onNotify(
+                        isEn
+                          ? 'A documented reopening reason (minimum 10 characters) is required.'
+                          : 'Un motif de réouverture documenté (minimum 10 caractères) est requis.'
+                      );
+                      return;
+                    }
+                    const res = await fetch('/api/candidats/lifecycle', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        ref: selectedCandidat.ref,
+                        event: 'CASE_REOPENED',
+                        reopenReason: reason.trim(),
+                      }),
+                    });
+                    if (res.ok) {
+                      onNotify(isEn ? 'Student record reopened.' : 'Dossier étudiant rouvert.');
+                      onRefresh?.();
+                    } else {
+                      const err = await res.json().catch(() => ({}));
+                      onNotify(err.error || 'Reopen failed.');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
+                >
+                  <span>{isEn ? 'Reopen' : 'Rouvrir'}</span>
+                </button>
+              )}
+
               {/* Delete Action (Red Destructive Styling Retained — Admin Only) */}
               {isAdmin && (
                 <button
@@ -1258,15 +1300,6 @@ export default function CandidatsScreen({
                 </button>
               )}
             </div>
-          </div>
-
-          {/* Complete Student Record Lifecycle Panel (Admission Status, Procedure Status, Retention & Events) */}
-          <div className="px-6 py-3 bg-[#f6f9fc] border-b border-slate-200">
-            <StudentLifecyclePanel
-              candidateRef={selectedCandidat.ref}
-              isAdmin={Boolean(isAdmin)}
-              onLifecycleUpdated={() => onRefresh?.()}
-            />
           </div>
 
           {/* Sub-Tabs: ServiceNow Student Record vs Milestones & Documents + Right-Aligned Record Presence */}
@@ -1327,6 +1360,14 @@ export default function CandidatsScreen({
           {/* TAB 1: SERVICENOW INCIDENT-INSPIRED STUDENT RECORD FORM */}
           {activeSubTab === 1 && (
             <div className="p-6 space-y-8">
+              <fieldset
+                disabled={isRecordClosed(selectedCandidat)}
+                className={
+                  isRecordClosed(selectedCandidat)
+                    ? 'space-y-8 opacity-75 [&_input]:bg-slate-100 [&_input]:text-slate-500 [&_input]:cursor-not-allowed [&_select]:bg-slate-100 [&_select]:text-slate-500 [&_select]:cursor-not-allowed [&_textarea]:bg-slate-100 [&_textarea]:text-slate-500 [&_textarea]:cursor-not-allowed'
+                    : 'space-y-8'
+                }
+              >
               {/* Form Grid: Sections A & B */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {/* SECTION A: STUDENT INFORMATION */}
@@ -1434,25 +1475,49 @@ export default function CandidatsScreen({
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                           {isEn ? "Admission Status" : "Statut d’Admission"}
                         </label>
-                        <input
-                          type="text"
+                        <select
                           value={formAdmissionStatus}
-                          onChange={(e) => setFormAdmissionStatus(e.target.value)}
+                          onChange={(e) => {
+                            const nextAdm = e.target.value;
+                            setFormAdmissionStatus(nextAdm);
+                            if (nextAdm === 'Awaiting school-fee deposit') {
+                              setFormProcedureStatus('On hold');
+                            }
+                          }}
                           className="w-full py-2 px-3 rounded-lg border border-slate-300 bg-white text-slate-900"
-                          placeholder="Admitted — MyDigitalSchool Lyon"
-                        />
+                        >
+                          <option value="">{isEn ? '— Select Admission Status —' : '— Sélectionner —'}</option>
+                          {formAdmissionStatus &&
+                            !(ADMISSION_STATUSES as readonly string[]).includes(formAdmissionStatus) && (
+                              <option value={formAdmissionStatus}>{formAdmissionStatus}</option>
+                            )}
+                          {ADMISSION_STATUSES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                           {isEn ? "Procedure Status" : "Statut de Procédure"}
                         </label>
-                        <input
-                          type="text"
+                        <select
                           value={formProcedureStatus}
                           onChange={(e) => setFormProcedureStatus(e.target.value)}
                           className="w-full py-2 px-3 rounded-lg border border-slate-300 bg-white text-slate-900"
-                          placeholder="Milestone 2 (Academic Records)"
-                        />
+                        >
+                          <option value="">{isEn ? '— Select Procedure Status —' : '— Sélectionner —'}</option>
+                          {formProcedureStatus &&
+                            !(PROCEDURE_STATUSES as readonly string[]).includes(formProcedureStatus) && (
+                              <option value={formProcedureStatus}>{formProcedureStatus}</option>
+                            )}
+                          {PROCEDURE_STATUSES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                   </div>
@@ -1618,6 +1683,7 @@ export default function CandidatsScreen({
                   </div>
                 </div>
               </div>
+              </fieldset>
 
               {/* SECTION D: DOCUMENT RETENTION POLICY & SAFEGUARDS */}
               <div className="bg-slate-50/70 p-5 rounded-xl border border-slate-200/80 space-y-3 text-xs">
