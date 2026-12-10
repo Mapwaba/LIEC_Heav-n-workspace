@@ -870,14 +870,14 @@ export default function OverviewScreen({
             </span>
             <span className="text-slate-400">Updated in real-time</span>
           </div>
-          <h1 className="text-2xl sm:text-[28px] lg:text-[30px] font-bold tracking-tight text-[#092342] leading-snug">
+          <h1 className="liec-welcome-title text-[22.5px] sm:text-[26.5px] lg:text-[28.5px] font-bold tracking-tight text-[#111827] leading-snug">
             {isEn ? (
               <>
-                Hi <span className="font-extrabold text-[#0c685a]">{resolvedFirstName || 'there'}</span>, welcome back to your LIEC Heav’n workspace!
+                Hi <span className="liec-keep-bold font-bold text-[#0c685a]">{resolvedFirstName || 'there'}</span>, welcome back to your LIEC Heav’n workspace!
               </>
             ) : (
               <>
-                Bonjour <span className="font-extrabold text-[#0c685a]">{resolvedFirstName || 'à vous'}</span>, bienvenue dans votre espace LIEC Heav’n !
+                Bonjour <span className="liec-keep-bold font-bold text-[#0c685a]">{resolvedFirstName || 'à vous'}</span>, bienvenue dans votre espace LIEC Heav’n !
               </>
             )}
           </h1>
@@ -931,7 +931,7 @@ export default function OverviewScreen({
         <button
           type="button"
           onClick={() => onNavigate('demandes')}
-          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#0c685a] hover:shadow-md transition cursor-pointer"
+          className="liec-action-card text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#0c685a] hover:shadow-md transition cursor-pointer"
         >
           <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -951,7 +951,7 @@ export default function OverviewScreen({
         <button
           type="button"
           onClick={() => onNavigate('prospects')}
-          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#0284c7] hover:shadow-md transition cursor-pointer"
+          className="liec-action-card text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#0284c7] hover:shadow-md transition cursor-pointer"
         >
           <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -971,7 +971,7 @@ export default function OverviewScreen({
         <button
           type="button"
           onClick={() => onNavigate('candidats')}
-          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#10b981] hover:shadow-md transition cursor-pointer"
+          className="liec-action-card text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#10b981] hover:shadow-md transition cursor-pointer"
         >
           <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -991,7 +991,7 @@ export default function OverviewScreen({
         <button
           type="button"
           onClick={() => onNavigate('prepa')}
-          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#f4be37] hover:shadow-md transition cursor-pointer"
+          className="liec-action-card text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-[#f4be37] hover:shadow-md transition cursor-pointer"
         >
           <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -1011,7 +1011,7 @@ export default function OverviewScreen({
         <button
           type="button"
           onClick={() => onNavigate('services')}
-          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-slate-500 hover:shadow-md transition cursor-pointer"
+          className="liec-action-card text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-slate-500 hover:shadow-md transition cursor-pointer"
         >
           <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -1031,7 +1031,7 @@ export default function OverviewScreen({
         <button
           type="button"
           onClick={() => onNavigate('tasks')}
-          className="text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-red-500 hover:shadow-md transition cursor-pointer"
+          className="liec-action-card text-left rounded-2xl border border-[#e6eef6] bg-white p-4 shadow-card flex flex-col justify-between hover:border-red-500 hover:shadow-md transition cursor-pointer"
         >
           <div className="flex items-center justify-between text-slate-400 w-full">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">

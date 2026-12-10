@@ -17,6 +17,9 @@
   --sn-btn-text: #0f3d4c;
   --gold: #f4be37;
   --bg: #f6f9fc;
+  --text-primary: #111827;
+  --text-secondary: #374151;
+  --text-muted: #4b5563;
 
   /* Dark Mode Mint Theme Tokens */
   --dark-bg: #0b1412;
@@ -251,4 +254,99 @@ html.dark aside ::-webkit-scrollbar-thumb {
 
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
+}
+
+/* ============================================================================
+   Platform-Wide ServiceNow Typography, Contrast & Interactive Card System
+   - Regular (400) default for body, labels, inputs, tables, names & financials
+   - Restrained Medium (500) / Semibold (600) for headings & navigation
+   - Near-black (#111827) primary text on light/white surfaces; WCAG AA contrast
+   - Permitted bold exceptions (.liec-welcome-title, .liec-kb-title) >=3% smaller
+   - Consistent restrained hover elevation & focus ring for all actionable cards
+   ============================================================================ */
+body {
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+/* Normalize excessive 700/800 boldness in forms, tables, lists, and detail panels */
+label,
+input,
+select,
+textarea,
+td,
+p {
+  font-weight: 400 !important;
+}
+
+/* Normalize overly heavy utility weights across ordinary UI content */
+main .font-extrabold:not(.liec-welcome-title):not(.liec-kb-title):not(.liec-keep-bold),
+main .font-bold:not(.liec-welcome-title):not(.liec-kb-title):not(.liec-keep-bold) {
+  font-weight: 500;
+}
+
+/* Keep table data, form values, candidate names, financial figures & metadata regular (400) */
+main table td .font-extrabold,
+main table td .font-bold,
+main table td .font-semibold,
+main label .font-bold,
+main label .font-semibold,
+main input.font-bold,
+main input.font-extrabold,
+main select.font-bold,
+main select.font-extrabold {
+  font-weight: 400 !important;
+}
+
+/* Restrained navigation weight (400-500) */
+aside nav button {
+  font-weight: 500 !important;
+}
+
+/* Permitted bold exceptions (retained bold, >=3% reduced size) */
+.liec-welcome-title,
+.liec-kb-title {
+  font-weight: 700 !important;
+}
+
+/* Near-black primary text on white & light surfaces (preserves dark chrome & coloured badges) */
+.bg-white .text-\[\#092342\],
+main .text-\[\#092342\] {
+  color: var(--text-primary);
+}
+
+main .text-slate-700,
+main .text-slate-600 {
+  color: var(--text-secondary);
+}
+
+main .text-slate-500 {
+  color: var(--text-muted);
+}
+
+/* Explicit Actionable vs. Informational Dashboard Card System */
+.liec-action-card {
+  cursor: pointer;
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.liec-action-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 18px -4px rgba(15, 36, 30, 0.12);
+  border-color: #0c685a;
+}
+
+.liec-action-card:focus-visible {
+  outline: 2px solid #0c685a;
+  outline-offset: 2px;
+}
+
+.liec-metric-card {
+  cursor: default;
+  transition: none;
+}
+
+.liec-metric-card:hover {
+  transform: none;
+  box-shadow: none;
 }
