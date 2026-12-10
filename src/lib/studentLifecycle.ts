@@ -176,6 +176,29 @@ export function isRecordClosed(record: CandidateLifecycleRecord): boolean {
 }
 
 /**
+ * Reusable server-side guard for related-list endpoints (AVI, Accommodation, Documents, Activities).
+ * Returns { closed: true, error } when the parent student record is Close complete or Close incomplete.
+ */
+export async function checkCandidateClosedInDb(
+  db: { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> },
+  candidateRef?: string | null
+): Promise<{ closed: boolean; error?: string }> {
+  const ref = (candidateRef || '').trim();
+  if (!ref) return { closed: false };
+  const res = await db.query(
+    'SELECT procedure_status, closure_status FROM public.candidats WHERE ref = $1',
+    [ref]
+  );
+  if (res.rows.length > 0 && isRecordClosed(res.rows[0])) {
+    return {
+      closed: true,
+      error: `Student record ${ref} is closed and read-only. Related-list mutations are blocked until an authorised Admin reopens the record.`,
+    };
+  }
+  return { closed: false };
+}
+
+/**
  * Adds whole calendar months in UTC consistently.
  */
 export function addMonthsUtc(baseDate: Date, months: number): Date {
