@@ -324,28 +324,29 @@ main .text-slate-500 {
   color: var(--text-muted);
 }
 
-/* Restrained, consistent ServiceNow hover & focus states for actionable dashboard cards */
-.liec-action-card,
-main button.rounded-2xl,
-main div[role='button'].rounded-2xl,
-main div.cursor-pointer.rounded-2xl {
+/* Explicit Actionable vs. Informational Dashboard Card System */
+.liec-action-card {
   cursor: pointer;
   transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
 }
 
-.liec-action-card:hover,
-main button.rounded-2xl:hover,
-main div[role='button'].rounded-2xl:hover,
-main div.cursor-pointer.rounded-2xl:hover {
+.liec-action-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 6px 18px -4px rgba(15, 36, 30, 0.12);
   border-color: #0c685a;
 }
 
-.liec-action-card:focus-visible,
-main button.rounded-2xl:focus-visible,
-main div[role='button'].rounded-2xl:focus-visible,
-main div.cursor-pointer.rounded-2xl:focus-visible {
+.liec-action-card:focus-visible {
   outline: 2px solid #0c685a;
   outline-offset: 2px;
+}
+
+.liec-metric-card {
+  cursor: default;
+  transition: none;
+}
+
+.liec-metric-card:hover {
+  transform: none;
+  box-shadow: none;
 }
