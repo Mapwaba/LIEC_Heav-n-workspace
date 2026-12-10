@@ -944,7 +944,7 @@ export default function CandidatsScreen({
   }
 
   return (
-    <div className="space-y-5 max-w-[1280px] mx-auto w-full">
+    <div className="space-y-5 max-w-[1440px] mx-auto w-full px-1">
       {/* Top Header */}
       <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4">
         <div>

@@ -172,9 +172,14 @@ export default function LiecWorkspacePage() {
 
   // Real-Time Presence & Live Collaboration State
   const [connectedUsers, setConnectedUsers] = useState<Array<{
+    id?: number;
+    user_id?: string;
     name: string;
+    initials?: string;
     role: string;
     status: 'online' | 'idle' | 'offline';
+    has_avatar?: boolean;
+    avatar_updated_at?: string | null;
     activity?: string;
   }>>([]);
   const [activeCollaborators, setActiveCollaborators] = useState<Record<string, Array<{
@@ -1740,16 +1745,29 @@ export default function LiecWorkspacePage() {
                     className="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-100 text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <div className="relative">
-                        <div className="h-6 w-6 rounded-full bg-[#092342] text-white flex items-center justify-center text-[10px] font-extrabold shrink-0">
-                          {u.name?.slice(0, 2).toUpperCase() || 'U'}
-                        </div>
-                        <span
-                          className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-white ${
-                            u.status === 'idle' ? 'bg-amber-400' : 'bg-emerald-500'
-                          }`}
-                          title={u.status === 'idle' ? 'Idle (5m+)' : 'Online'}
+                      <div className="relative shrink-0">
+                        <UserAvatar
+                          userId={u.id ?? u.user_id}
+                          name={u.name}
+                          initials={u.initials}
+                          hasAvatar={Boolean(u.has_avatar)}
+                          avatarVersion={u.avatar_updated_at}
+                          size="sm"
                         />
+                        {u.status === 'online' ? (
+                          <span
+                            className="absolute -bottom-0.5 -right-0.5 flex h-2.5 w-2.5"
+                            title="Active"
+                          >
+                            <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 border border-white" />
+                          </span>
+                        ) : (
+                          <span
+                            className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-white bg-amber-400"
+                            title="Idle / Away"
+                          />
+                        )}
                       </div>
                       <div className="min-w-0">
                         <div className="font-extrabold text-[#092342] text-[11px] truncate" title={u.name}>

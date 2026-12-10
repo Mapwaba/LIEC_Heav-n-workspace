@@ -18,23 +18,33 @@ export async function GET(req: NextRequest) {
     const isAdmin = role.includes('admin');
     const currentUserId = String(user.id || user.email);
 
-    // Only active presence within last 75 seconds
+    // Active presence within last 60 seconds, joined with users for secure avatar metadata (never exposes raw avatar_key)
     const res = await db.query(`
-      SELECT user_id, session_id, user_name, user_role, is_idle, current_activity,
-             active_record_type, active_record_ref, is_editing, last_heartbeat
-      FROM user_presence
-      WHERE last_heartbeat >= NOW() - INTERVAL '75 seconds'
-      ORDER BY last_heartbeat DESC
+      SELECT up.user_id, up.session_id, up.user_name, up.user_role, up.is_idle, up.current_activity,
+             up.active_record_type, up.active_record_ref, up.is_editing, up.last_heartbeat,
+             u.id AS numeric_user_id,
+             u.initials AS user_initials,
+             (u.avatar_key IS NOT NULL AND u.avatar_key <> '') AS has_avatar,
+             u.avatar_updated_at
+      FROM user_presence up
+      LEFT JOIN users u
+        ON CAST(u.id AS TEXT) = up.user_id OR LOWER(u.email) = LOWER(up.user_id)
+      WHERE up.last_heartbeat >= NOW() - INTERVAL '60 seconds'
+      ORDER BY up.last_heartbeat DESC
     `);
 
     // Deduplicate by user_id (if any session for that user is online, user is online)
     const userMap = new Map<
       string,
       {
+        id?: number;
         user_id: string;
         name: string;
+        initials?: string;
         role: string;
         status: 'online' | 'idle' | 'offline';
+        has_avatar: boolean;
+        avatar_updated_at: string | null;
         activity?: string;
         session_count: number;
       }
@@ -60,10 +70,14 @@ export async function GET(req: NextRequest) {
       const existing = userMap.get(uid);
       if (!existing) {
         userMap.set(uid, {
+          id: row.numeric_user_id ?? undefined,
           user_id: uid,
           name: row.user_name,
+          initials: row.user_initials || undefined,
           role: row.user_role,
           status: rowStatus,
+          has_avatar: Boolean(row.has_avatar),
+          avatar_updated_at: row.avatar_updated_at || null,
           activity: isAdmin ? row.current_activity || undefined : undefined,
           session_count: 1,
         });
