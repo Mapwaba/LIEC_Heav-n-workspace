@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LIEC Heav’n — Visual Preview</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --forest: #0f241e;
+      --forest-border: #244038;
+      --forest-hover: rgba(238, 250, 246, 0.1);
+      --mint-surface: #eefaf6;
+      --mint-border: #ccece2;
+      --mint-accent: #0c685a;
+      --canvas: #f6f9fc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text-primary: #111827;
+      --text-secondary: #374151;
+      --text-muted: #6b7280;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      font-weight: 400;
+      background: var(--canvas);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* Zone B: Persistent Left Navigator */
+    aside.nav-rail {
+      width: 236px;
+      background: var(--forest);
+      border-right: 1px solid var(--forest-border);
+      color: #f0f7f4;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: width 180ms ease;
+      flex-shrink: 0;
+    }
+    aside.nav-rail.collapsed {
+      width: 68px;
+    }
+    .nav-top {
+      padding: 14px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--forest-border);
+      gap: 8px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--mint-surface);
+      color: var(--mint-accent);
+      display: grid;
+      place-items: center;
+      font-weight: 600;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+    .brand-text {
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .brand-title { font-size: 13px; font-weight: 600; color: #f0f7f4; }
+    .brand-sub { font-size: 10.5px; color: #9cbab0; }
+    aside.nav-rail.collapsed .brand-text,
+    aside.nav-rail.collapsed .nav-section-label,
+    aside.nav-rail.collapsed .nav-label,
+    aside.nav-rail.collapsed .nav-badge,
+    aside.nav-rail.collapsed .demo-profile-text {
+      display: none;
+    }
+    .pin-btn {
+      background: transparent;
+      border: 1px solid var(--forest-border);
+      color: #b6c9c2;
+      border-radius: 7px;
+      width: 28px;
+      height: 28px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .pin-btn:hover { background: var(--forest-hover); color: #ffffff; }
+
+    .nav-groups { padding: 14px 10px; overflow-y: auto; flex: 1; }
+    .nav-section-label {
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #829e95;
+      padding: 0 10px 6px;
+    }
+    .nav-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      margin-bottom: 3px;
+      border-radius: 9px;
+      border: none;
+      background: transparent;
+      color: #d7e7e2;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: background 140ms ease;
+    }
+    aside.nav-rail.collapsed .nav-btn { justify-content: center; padding: 9px 0; }
+    .nav-btn:hover { background: var(--forest-hover); }
+    .nav-btn.active {
+      background: var(--mint-surface);
+      color: var(--text-primary);
+    }
+    .nav-btn-left { display: flex; align-items: center; gap: 10px; }
+    .nav-badge {
+      font-size: 10.5px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(45, 212, 191, 0.2);
+      color: #a7f3d0;
+      font-weight: 500;
+    }
+    .nav-btn.active .nav-badge {
+      background: #ccece2;
+      color: var(--mint-accent);
+    }
+    .nav-footer {
+      padding: 12px;
+      border-top: 1px solid var(--forest-border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      background: #1c3d33;
+      color: #a7f3d0;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+
+    /* Right side: Zone A + (Zone C + Zone D) */
+    .workspace-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Zone A: Top Navigation Bar */
+    header.topbar {
+      height: 56px;
+      background: var(--forest);
+      border-bottom: 1px solid var(--forest-border);
+      color: #f0f7f4;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .preview-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--mint-surface);
+      color: var(--mint-accent);
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .search-box {
+      flex: 1;
+      max-width: 380px;
+      position: relative;
+    }
+    .search-box input {
+      width: 100%;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid #2c4e44;
+      background: #153029;
+      color: #f0f7f4;
+      font-size: 12.5px;
+      font-weight: 400;
+      outline: none;
+    }
+    .search-box input::placeholder { color: #829e95; }
+    .search-box input:focus { border-color: #34d399; }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; }
+    .top-btn {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid #2c4e44;
+      background: #153029;
+      color: #e2f0eb;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .top-btn:hover { background: #1e4238; }
+
+    /* Body split: Zone C (Main) + Zone D (Contextual Inspector) */
+    .body-split {
+      flex: 1;
+      display: flex;
+      min-width: 0;
+    }
+    main.main-canvas {
+      flex: 1;
+      min-width: 0;
+      padding: 20px 24px;
+      overflow-y: auto;
+    }
+    aside.context-panel {
+      width: 290px;
+      background: var(--card);
+      border-left: 1px solid var(--border);
+      padding: 18px 16px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    aside.context-panel.hidden { display: none; }
+
+    /* Typography & Cards */
+    .page-title {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin: 0 0 4px;
+    }
+    .page-subtitle {
+      font-size: 12.5px;
+      font-weight: 400;
+      color: var(--text-muted);
+      margin: 0 0 18px;
+    }
+    .section-heading {
+      font-size: 12px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+      margin: 0 0 10px;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .liec-action-card {
+      text-align: left;
+      width: 100%;
+      cursor: pointer;
+      transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+    }
+    .liec-action-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 18px -4px rgba(15, 36, 30, 0.12);
+      border-color: var(--mint-accent);
+    }
+    .liec-action-card:focus-visible {
+      outline: 2px solid var(--mint-accent);
+      outline-offset: 2px;
+    }
+    .liec-metric-card {
+      cursor: default;
+      background: #fafcfd;
+    }
+    .kpi-label { font-size: 11.5px; font-weight: 400; color: var(--text-muted); }
+    .kpi-value { font-size: 22px; font-weight: 500; color: var(--text-primary); margin: 4px 0 2px; }
+    .kpi-meta { font-size: 11px; font-weight: 400; color: var(--mint-accent); }
+    .kpi-meta.muted { color: var(--text-muted); }
+
+    /* Table */
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    table.data-table th {
+      text-align: left;
+      font-weight: 500;
+      color: var(--text-secondary);
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      background: #f8fafc;
+    }
+    table.data-table td {
+      font-weight: 400;
+      color: var(--text-primary);
+      padding: 10px 12px;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    table.data-table tr.clickable:hover {
+      background: #f4fbf8;
+      cursor: pointer;
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .badge-mint { background: var(--mint-surface); color: var(--mint-accent); border: 1px solid var(--mint-border); }
+    .badge-amber { background: #fef3c7; color: #92400e; }
+    .badge-rose { background: #ffe4e6; color: #9f1239; }
+    .badge-slate { background: #f1f5f9; color: #334155; }
+
+    /* Record Header & Tabs (SuperOffice + ServiceNow style) */
+    .record-header {
+      background: var(--mint-surface);
+      border: 1px solid var(--mint-border);
+      border-radius: 12px 12px 0 0;
+      padding: 14px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .record-tabs {
+      display: flex;
+      gap: 4px;
+      background: #f8fafc;
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      padding: 0 14px;
+      overflow-x: auto;
+    }
+    .tab-btn {
+      padding: 10px 12px;
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tab-btn.active {
+      color: var(--mint-accent);
+      border-bottom-color: var(--mint-accent);
+    }
+    .record-body {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-top: none;
+      border-radius: 0 0 12px 12px;
+      padding: 18px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .field label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+    }
+    .field input,
+    .field select,
+    .field textarea {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 7px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 400;
+    }
+    fieldset.locked-fieldset {
+      border: none;
+      padding: 0;
+      margin: 0;
+      opacity: 0.72;
+    }
+    fieldset.locked-fieldset input,
+    fieldset.locked-fieldset select {
+      background: #f1f5f9;
+      color: #64748b;
+      cursor: not-allowed;
+    }
+
+    .btn {
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f3d4c;
+    }
+    .btn:hover:not(:disabled) { background: #f8fafc; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; background: #f1f5f9; color: #94a3b8; }
+    .btn-save { background: #0c685a; border-color: #0c685a; color: #ffffff; }
+    .btn-save:hover:not(:disabled) { background: #095347; }
+    .btn-danger { background: #dc2626; border-color: #dc2626; color: #ffffff; }
+
+    @media (max-width: 960px) {
+      aside.context-panel { display: none; }
+      aside.nav-rail { width: 68px; }
+      aside.nav-rail .brand-text,
+      aside.nav-rail .nav-section-label,
+      aside.nav-rail .nav-label,
+      aside.nav-rail .nav-badge,
+      aside.nav-rail .demo-profile-text { display: none; }
+      aside.nav-rail .nav-btn { justify-content: center; padding: 9px 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Zone B: Persistent Left Navigator -->
+    <aside class="nav-rail" id="navRail">
+      <div>
+        <div class="nav-top">
+          <div class="brand">
+            <div class="brand-mark">LH</div>
+            <div class="brand-text">
+              <div class="brand-title">LIEC Heav’n</div>
+              <div class="brand-sub">Visual Preview</div>
+            </div>
+          </div>
+          <button class="pin-btn" id="pinToggle" title="Pin / Collapse navigator" aria-label="Toggle navigator">⇄</button>
+        </div>
+
+        <div class="nav-groups">
+          <div class="nav-section-label">Platform</div>
+          <button class="nav-btn active" data-view="overview" title="Overview">
+            <span class="nav-btn-left"><span>▦</span><span class="nav-label">Overview</span></span>
+          </button>
+          <button class="nav-btn" data-view="prospects" title="Prospects CRM">
+            <span class="nav-btn-left"><span>◎</span><span class="nav-label">Prospects CRM</span></span>
+            <span class="nav-badge">4</span>
+          </button>
+          <button class="nav-btn" data-view="students" title="Candidates & Files">
+            <span class="nav-btn-left"><span>▤</span><span class="nav-label">Candidates &amp; Files</span></span>
+            <span class="nav-badge">4</span>
+          </button>
+          <button class="nav-btn" data-view="applications" title="Received Applications">
+            <span class="nav-btn-left"><span>✉</span><span class="nav-label">Received Applications</span></span>
+            <span class="nav-badge">3</span>
+          </button>
+          <button class="nav-btn" data-view="avi" title="AVI & Accommodation">
+            <span class="nav-btn-left"><span>✦</span><span class="nav-label">AVI &amp; Accommodation</span></span>
+          </button>
+          <button class="nav-btn" data-view="finance" title="Finance & Analytics">
+            <span class="nav-btn-left"><span>€</span><span class="nav-label">Finance &amp; Analytics</span></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="nav-footer">
+        <div class="avatar">DA</div>
+        <div class="demo-profile-text">
+          <div style="font-size:12px; color:#f0f7f4; font-weight:500;">Demo Advisor</div>
+          <div style="font-size:10.5px; color:#829e95;">Synthetic Session</div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="workspace-col">
+      <!-- Zone A: Top Navigation Bar -->
+      <header class="topbar">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span class="preview-pill">● LIEC Heav’n — Visual Preview (Synthetic Data Only)</span>
+        </div>
+        <div class="search-box">
+          <input id="globalSearch" type="text" placeholder="Search synthetic students, prospects, refs..." />
+        </div>
+        <div class="topbar-actions">
+          <button class="top-btn" id="toggleContextBtn" title="Toggle right contextual panel">Context Panel</button>
+          <button class="top-btn" onclick="openView('students')">Open Student Record</button>
+        </div>
+      </header>
+
+      <div class="body-split">
+        <!-- Zone C: Main Workspace -->
+        <main class="main-canvas" id="mainCanvas"></main>
+
+        <!-- Zone D: Optional Contextual Information Panel -->
+        <aside class="context-panel" id="contextPanel"></aside>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 100% Synthetic Demonstration Dataset (Zero Production Data / Zero API Calls)
+    const STUDENTS = [
+      {
+        ref: 'DEMO-2027-001',
+        name: 'Amélie Kabasele',
+        email: 'amelie.kabasele@demo.liec.local',
+        phone: '+243 81 000 1101',
+        parent: 'Patrick Kabasele',
+        advisor: 'Claire M.',
+        school: 'MyDigitalSchool Lyon',
+        program: 'Bachelor Webmarketing & Social Media',
+        budget: '€9,500 / year',
+        admission: 'Awaiting school-fee deposit',
+        procedure: 'On hold',
+        consularDate: '2027-06-18',
+        balance: '€1,200 outstanding',
+        aviStatus: 'Pending AVI',
+        accStatus: 'Reservation Granted',
+        comments: [
+          { date: '2026-12-09 14:20', author: 'Claire M.', text: 'School admission letter received. Waiting for tuition deposit confirmation.' }
+        ]
+      },
+      {
+        ref: 'DEMO-2027-002',
+        name: 'Jean-Luc Mbuyi',
+        email: 'jeanluc.mbuyi@demo.liec.local',
+        phone: '+243 82 000 2202',
+        parent: 'Henriette Mbuyi',
+        advisor: 'Marc D.',
+        school: 'ISCOM Lyon',
+        program: 'Programme Grande École — Communication',
+        budget: '€10,200 / year',
+        admission: 'Visa obtained',
+        procedure: 'Close complete',
+        consularDate: '2027-05-12',
+        balance: '€0 (Settled)',
+        aviStatus: 'AVI Accepted',
+        accStatus: 'Reservation Granted',
+        comments: [
+          { date: '2026-12-08 16:05', author: 'Marc D.', text: 'Physical visa receipt confirmed by student. Record closed complete.' }
+        ]
+      },
+      {
+        ref: 'DEMO-2027-003',
+        name: 'Grace Lukusa',
+        email: 'grace.lukusa@demo.liec.local',
+        phone: '+243 89 000 3303',
+        parent: 'Joseph Lukusa',
+        advisor: 'Claire M.',
+        school: 'ESMES Business School',
+        program: 'MBA Management & Finance',
+        budget: '€11,000 / year',
+        admission: 'Visa appeal',
+        procedure: 'Close incomplete',
+        consularDate: '2027-04-22',
+        balance: '€450 outstanding',
+        aviStatus: 'AVI from parent',
+        accStatus: 'Cancelled',
+        comments: [
+          { date: '2026-12-07 11:10', author: 'Claire M.', text: 'Consular appeal unsuccessful. Closed incomplete per policy.' }
+        ]
+      },
+      {
+        ref: 'DEMO-2027-004',
+        name: 'Patrick Ntumba',
+        email: 'patrick.ntumba@demo.liec.local',
+        phone: '+243 84 000 4404',
+        parent: 'Solange Ntumba',
+        advisor: 'Marc D.',
+        school: 'IHECF Lyon',
+        program: 'DCG — Comptabilité & Gestion',
+        budget: '€8,800 / year',
+        admission: 'AVI Applied',
+        procedure: 'In progress',
+        consularDate: '—',
+        balance: '€600 outstanding',
+        aviStatus: 'Pending AVI',
+        accStatus: 'Accommodation applied',
+        comments: [
+          { date: '2026-12-09 09:40', author: 'Marc D.', text: 'AVI partner dossier submitted; awaiting partner confirmation.' }
+        ]
+      }
+    ];
+
+    const PROSPECTS = [
+      { ref: 'PRO-2027-101', name: 'Nadine Tshiala', email: 'nadine.tshiala@demo.liec.local', phone: '+243 81 000 5501', stage: 'Priority Outreach', prepa: true, budget: '€9,000', advisor: 'Claire M.', program: 'IPAC Bachelor Factory — Commerce' },
+      { ref: 'PRO-2027-102', name: 'David Ilunga', email: 'david.ilunga@demo.liec.local', phone: '+243 82 000 5502', stage: 'To Qualify', prepa: true, budget: '€10,500', advisor: 'Marc D.', program: 'MBway Lyon — MBA Supply Chain' },
+      { ref: 'PRO-2027-103', name: 'Esther Kalala', email: 'esther.kalala@demo.liec.local', phone: '+243 89 000 5503', stage: 'Priority Outreach', prepa: false, budget: '€8,200', advisor: 'Claire M.', program: 'École Tunon — Tourisme' },
+      { ref: 'PRO-2027-104', name: 'Samuel Kasongo', email: 'samuel.kasongo@demo.liec.local', phone: '+243 84 000 5504', stage: 'Qualified PREPA', prepa: true, budget: '€9,800', advisor: 'Marc D.', program: 'ESMES — Bachelor Management' }
+    ];
+
+    const ADMISSION_OPTIONS = [
+      'Qualified', 'Webinaire in progress', 'School admitted', 'Awaiting school-fee deposit',
+      'Campus France file submitted', 'API obtained', 'AVI Applied', 'AVI Accepted',
+      'AVI from parent', 'Accommodation applied', 'Accommodation validated',
+      'Visa appointment scheduled', 'Visa obtained', 'Visa rejected', 'Visa appeal',
+      'Application rejected', 'Dropped / cancelled'
+    ];
+    const PROCEDURE_OPTIONS = ['New', 'In progress', 'On hold', 'Received', 'Close complete', 'Close incomplete'];
+
+    let state = {
+      view: 'overview',
+      filter: null,
+      selectedStudentRef: 'DEMO-2027-001',
+      selectedProspectRef: 'PRO-2027-101',
+      recordTab: 'personal',
+      search: ''
+    };
+
+    function isClosed(st) {
+      return st.procedure === 'Close complete' || st.procedure === 'Close incomplete';
+    }
+
+    function openView(view, filter = null) {
+      state.view = view;
+      state.filter = filter;
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+      render();
+    }
+
+    function selectStudent(ref) {
+      state.selectedStudentRef = ref;
+      state.view = 'student-detail';
+      state.recordTab = 'personal';
+      render();
+    }
+
+    function renderOverview() {
+      const activeCount = STUDENTS.filter(s => !isClosed(s)).length;
+      const closedComplete = STUDENTS.filter(s => s.procedure === 'Close complete').length;
+      const closedIncomplete = STUDENTS.filter(s => s.procedure === 'Close incomplete').length;
+      const priorityCount = PROSPECTS.filter(p => p.stage === 'Priority Outreach').length;
+      const qualPrepa = PROSPECTS.filter(p => p.prepa).length;
+      const pendingAvi = STUDENTS.filter(s => s.aviStatus === 'Pending AVI').length;
+      const accGranted = STUDENTS.filter(s => s.accStatus === 'Reservation Granted').length;
+      const outstanding = STUDENTS.filter(s => s.balance.includes('outstanding')).length;
+
+      return `
+        <h1 class="page-title">Workspace Overview</h1>
+        <p class="page-subtitle">SuperOffice-inspired four-zone layout with explicit actionable KPI drill-downs and regular-weight ServiceNow typography.</p>
+
+        <div class="section-heading">Actionable KPI Shortcuts (Click to Drill Down)</div>
+        <div class="kpi-grid">
+          <button class="card liec-action-card" onclick="openView('students','active')">
+            <div class="kpi-label">Active Students</div>
+            <div class="kpi-value">${activeCount}</div>
+            <div class="kpi-meta">Open filtered active list →</div>
+          </button>
+          <button class="card liec-action-card" onclick="openView('students','closed_complete')">
+            <div class="kpi-label">Closed Complete</div>
+            <div class="kpi-value">${closedComplete}</div>
+            <div class="kpi-meta">View completed cases →</div>
+          </button>
+          <button class="card liec-action-card" onclick="openView('students','closed_incomplete')">
+            <div class="kpi-label">Closed Incomplete</div>
+            <div class="kpi-value">${closedIncomplete}</div>
+            <div class="kpi-meta">View incomplete cases →</div>
+          </button>
+          <button class="card liec-action-card" onclick="openView('prospects','priority')">
+            <div class="kpi-label">Priority Outreach</div>
+            <div class="kpi-value">${priorityCount}</div>
+            <div class="kpi-meta">Open priority prospects →</div>
+          </button>
+          <button class="card liec-action-card" onclick="openView('prospects','prepa')">
+            <div class="kpi-label">Qualified PREPA</div>
+            <div class="kpi-value">${qualPrepa}</div>
+            <div class="kpi-meta">View PREPA prospects →</div>
+          </button>
+          <button class="card liec-action-card" onclick="openView('avi','pending')">
+            <div class="kpi-label">Pending AVI</div>
+            <div class="kpi-value">${pendingAvi}</div>
+            <div class="kpi-meta">Open pending AVI →</div>
+          </button>
+          <button class="card liec-action-card" onclick="openView('avi','granted')">
+            <div class="kpi-label">Reservation Granted</div>
+            <div class="kpi-value">${accGranted}</div>
+            <div class="kpi-meta">View approved housing →</div>
+          </button>
+          <button class="card liec-action-card" onclick="openView('finance','outstanding')">
+            <div class="kpi-label">Outstanding Balances</div>
+            <div class="kpi-value">${outstanding}</div>
+            <div class="kpi-meta">View financial balances →</div>
+          </button>
+        </div>
+
+        <div class="section-heading">Informational Metrics (Non-Clickable)</div>
+        <div class="kpi-grid">
+          <div class="card liec-metric-card">
+            <div class="kpi-label">Eligibility Rate (Informational)</div>
+            <div class="kpi-value">84%</div>
+            <div class="kpi-meta muted">Static cohort indicator</div>
+          </div>
+          <div class="card liec-metric-card">
+            <div class="kpi-label">Average Response Time (Informational)</div>
+            <div class="kpi-value">3.2h</div>
+            <div class="kpi-meta muted">Static operational indicator</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStudentsList() {
+      let rows = STUDENTS.filter(s => {
+        if (state.filter === 'active') return !isClosed(s);
+        if (state.filter === 'closed_complete') return s.procedure === 'Close complete';
+        if (state.filter === 'closed_incomplete') return s.procedure === 'Close incomplete';
+        return true;
+      });
+      if (state.search) {
+        const q = state.search.toLowerCase();
+        rows = rows.filter(s => (s.name + s.ref + s.school + s.program).toLowerCase().includes(q));
+      }
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <div>
+            <h1 class="page-title">Candidates &amp; Files ${state.filter ? '(' + state.filter.replace('_',' ') + ')' : ''}</h1>
+            <p class="page-subtitle">Click any synthetic student row to open the record-centred view.</p>
+          </div>
+          ${state.filter ? `<button class="btn" onclick="openView('students', null)">Clear Filter</button>` : ''}
+        </div>
+        <div class="card" style="padding:0; overflow:hidden;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Reference</th><th>Student Name</th><th>Partner School &amp; Programme</th>
+                <th>Admission Status</th><th>Procedure Status</th><th>Advisor</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(s => `
+                <tr class="clickable" onclick="selectStudent('${s.ref}')">
+                  <td>${s.ref}</td>
+                  <td>${s.name}</td>
+                  <td>${s.school} — ${s.program}</td>
+                  <td><span class="badge badge-mint">${s.admission}</span></td>
+                  <td><span class="badge ${isClosed(s) ? 'badge-rose' : s.procedure === 'On hold' ? 'badge-amber' : 'badge-slate'}">${s.procedure}</span></td>
+                  <td>${s.advisor}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderStudentDetail() {
+      const s = STUDENTS.find(x => x.ref === state.selectedStudentRef) || STUDENTS[0];
+      const closed = isClosed(s);
+
+      let tabContent = '';
+      if (state.recordTab === 'personal') {
+        tabContent = `
+          <fieldset class="${closed ? 'locked-fieldset' : ''}" ${closed ? 'disabled' : ''}>
+            <div class="form-grid">
+              <div class="field"><label>Full Name</label><input value="${s.name}" /></div>
+              <div class="field"><label>Email Address</label><input value="${s.email}" /></div>
+              <div class="field"><label>Phone / WhatsApp</label><input value="${s.phone}" /></div>
+              <div class="field"><label>Parent / Guardian</label><input value="${s.parent}" /></div>
+              <div class="field">
+                <label>Admission Status</label>
+                <select onchange="updateStudentStatus('${s.ref}', 'admission', this.value)">
+                  ${ADMISSION_OPTIONS.map(o => `<option ${o === s.admission ? 'selected' : ''}>${o}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label>Procedure Status</label>
+                <select onchange="updateStudentStatus('${s.ref}', 'procedure', this.value)">
+                  ${PROCEDURE_OPTIONS.map(o => `<option ${o === s.procedure ? 'selected' : ''}>${o}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+          </fieldset>
+        `;
+      } else if (state.recordTab === 'academic') {
+        tabContent = `
+          <fieldset class="${closed ? 'locked-fieldset' : ''}" ${closed ? 'disabled' : ''}>
+            <div class="form-grid">
+              <div class="field"><label>Partner School</label><input value="${s.school}" /></div>
+              <div class="field"><label>Programme</label><input value="${s.program}" /></div>
+              <div class="field"><label>Guaranteed Annual Budget</label><input value="${s.budget}" /></div>
+              <div class="field"><label>Consular Appointment Date</label><input value="${s.consularDate}" /></div>
+            </div>
+          </fieldset>
+        `;
+      } else if (state.recordTab === 'communications') {
+        tabContent = `
+          <div style="margin-bottom:12px;">
+            <div class="section-heading">Section D — Comments &amp; Communications (Always Editable)</div>
+            <div style="display:flex; gap:8px;">
+              <input id="newCommentInput" type="text" placeholder="Add a communication note (permitted even on closed records)..." style="flex:1; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px;" />
+              <button class="btn btn-save" onclick="addDemoComment('${s.ref}')">Post Note</button>
+            </div>
+          </div>
+          ${s.comments.map(c => `
+            <div style="padding:10px; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:8px; background:#f8fafc;">
+              <div style="font-size:11px; color:#64748b;">${c.date} • ${c.author}</div>
+              <div style="margin-top:4px; color:#111827;">${c.text}</div>
+            </div>
+          `).join('')}
+        `;
+      } else {
+        tabContent = `
+          <div class="form-grid">
+            <div class="card liec-metric-card"><div class="kpi-label">AVI Request</div><div style="margin-top:4px;">${s.aviStatus}</div></div>
+            <div class="card liec-metric-card"><div class="kpi-label">Accommodation</div><div style="margin-top:4px;">${s.accStatus}</div></div>
+            <div class="card liec-metric-card"><div class="kpi-label">Financial Balance</div><div style="margin-top:4px;">${s.balance}</div></div>
+          </div>
+        `;
+      }
+
+      return `
+        <div style="margin-bottom:10px;">
+          <button class="btn" onclick="openView('students')">← Back to Candidates &amp; Files</button>
+        </div>
+        <div class="record-header">
+          <div>
+            <div style="font-size:15px; font-weight:600; color:#111827;">${s.name} <span style="font-weight:400; color:#4b5563;">(${s.ref})</span></div>
+            <div style="font-size:12px; color:#374151; margin-top:2px;">${s.school} • ${s.program}</div>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <button class="btn" ${closed ? 'disabled' : ''}>+ New AVI</button>
+            <button class="btn" ${closed ? 'disabled' : ''}>+ New Accommodation</button>
+            <button class="btn btn-save" ${closed ? 'disabled' : ''}>Update / Save</button>
+            ${closed
+              ? `<button class="btn" onclick="reopenDemoRecord('${s.ref}')">Reopen (Admin)</button>`
+              : `<button class="btn" onclick="closeDemoRecord('${s.ref}','Close incomplete')">Close Incomplete</button>`
+            }
+          </div>
+        </div>
+        <div class="record-tabs">
+          <button class="tab-btn ${state.recordTab==='personal'?'active':''}" onclick="setRecordTab('personal')">Personal &amp; Status</button>
+          <button class="tab-btn ${state.recordTab==='academic'?'active':''}" onclick="setRecordTab('academic')">Academic &amp; Visa</button>
+          <button class="tab-btn ${state.recordTab==='related'?'active':''}" onclick="setRecordTab('related')">Related Requests</button>
+          <button class="tab-btn ${state.recordTab==='communications'?'active':''}" onclick="setRecordTab('communications')">D. Communications (${s.comments.length})</button>
+        </div>
+        <div class="record-body">${tabContent}</div>
+      `;
+    }
+
+    function renderProspects() {
+      let rows = PROSPECTS.filter(p => {
+        if (state.filter === 'priority') return p.stage === 'Priority Outreach';
+        if (state.filter === 'prepa') return p.prepa;
+        return true;
+      });
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <div>
+            <h1 class="page-title">Prospects CRM ${state.filter ? '(' + state.filter + ')' : ''}</h1>
+            <p class="page-subtitle">Regular-weight (400) candidate names, phone numbers, budgets, and advisor names.</p>
+          </div>
+          ${state.filter ? `<button class="btn" onclick="openView('prospects', null)">Clear Filter</button>` : ''}
+        </div>
+        <div class="card" style="padding:0; overflow:hidden;">
+          <table class="data-table">
+            <thead>
+              <tr><th>Ref</th><th>Prospect Name</th><th>Contact</th><th>Desired Programme</th><th>Budget</th><th>Stage</th><th>Advisor</th></tr>
+            </thead>
+            <tbody>
+              ${rows.map(p => `
+                <tr class="clickable" onclick="state.selectedProspectRef='${p.ref}'; render();">
+                  <td>${p.ref}</td><td>${p.name}</td><td>${p.phone}</td><td>${p.program}</td><td>${p.budget}</td>
+                  <td><span class="badge badge-mint">${p.stage}</span></td><td>${p.advisor}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderSimpleModule(title, rows) {
+      return `
+        <h1 class="page-title">${title}</h1>
+        <p class="page-subtitle">Synthetic preview drill-down view.</p>
+        <div class="card" style="padding:0; overflow:hidden;">
+          <table class="data-table">
+            <thead><tr><th>Ref</th><th>Student</th><th>Status / Balance</th><th>School</th></tr></thead>
+            <tbody>
+              ${rows.map(s => `
+                <tr class="clickable" onclick="selectStudent('${s.ref}')">
+                  <td>${s.ref}</td><td>${s.name}</td><td>${s.aviStatus} / ${s.accStatus} / ${s.balance}</td><td>${s.school}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderContextPanel() {
+      const s = STUDENTS.find(x => x.ref === state.selectedStudentRef) || STUDENTS[0];
+      return `
+        <div>
+          <div class="section-heading">Contextual Summary</div>
+          <div class="card liec-metric-card" style="padding:12px;">
+            <div style="font-weight:500; color:#111827;">${s.name}</div>
+            <div style="font-size:11.5px; color:#6b7280; margin-top:2px;">${s.ref} • Advisor: ${s.advisor}</div>
+            <div style="margin-top:8px; display:flex; flex-direction:column; gap:5px;">
+              <div><span style="color:#6b7280;">Admission:</span> ${s.admission}</div>
+              <div><span style="color:#6b7280;">Procedure:</span> ${s.procedure}</div>
+              <div><span style="color:#6b7280;">Balance:</span> ${s.balance}</div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="section-heading">Preview Isolation Notice</div>
+          <div style="font-size:11.5px; color:#4b5563; line-height:1.5;">
+            This is a standalone static visual prototype. No Production database, API, or real student record is connected.
+          </div>
+        </div>
+      `;
+    }
+
+    function setRecordTab(tab) { state.recordTab = tab; render(); }
+    function updateStudentStatus(ref, field, val) {
+      const s = STUDENTS.find(x => x.ref === ref);
+      if (!s) return;
+      s[field] = val;
+      if (field === 'admission' && val === 'Awaiting school-fee deposit') s.procedure = 'On hold';
+      render();
+    }
+    function closeDemoRecord(ref, proc) {
+      const s = STUDENTS.find(x => x.ref === ref);
+      if (!s) return;
+      s.procedure = proc;
+      render();
+    }
+    function reopenDemoRecord(ref) {
+      const s = STUDENTS.find(x => x.ref === ref);
+      if (!s) return;
+      s.procedure = 'In progress';
+      render();
+    }
+    function addDemoComment(ref) {
+      const input = document.getElementById('newCommentInput');
+      if (!input || !input.value.trim()) return;
+      const s = STUDENTS.find(x => x.ref === ref);
+      s.comments.unshift({ date: 'Just now', author: 'Demo Advisor', text: input.value.trim() });
+      render();
+    }
+
+    function render() {
+      const main = document.getElementById('mainCanvas');
+      if (state.view === 'overview') main.innerHTML = renderOverview();
+      else if (state.view === 'students') main.innerHTML = renderStudentsList();
+      else if (state.view === 'student-detail') main.innerHTML = renderStudentDetail();
+      else if (state.view === 'prospects') main.innerHTML = renderProspects();
+      else if (state.view === 'avi') main.innerHTML = renderSimpleModule('AVI & Accommodation', STUDENTS);
+      else if (state.view === 'finance') main.innerHTML = renderSimpleModule('Finance & Analytics', STUDENTS.filter(s => s.balance.includes('outstanding')));
+      else main.innerHTML = renderSimpleModule('Received Applications', STUDENTS);
+
+      document.getElementById('contextPanel').innerHTML = renderContextPanel();
+    }
+
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => openView(btn.dataset.view, null));
+    });
+    document.getElementById('pinToggle').addEventListener('click', () => {
+      document.getElementById('navRail').classList.toggle('collapsed');
+    });
+    document.getElementById('toggleContextBtn').addEventListener('click', () => {
+      document.getElementById('contextPanel').classList.toggle('hidden');
+    });
+    document.getElementById('globalSearch').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      if (state.search.trim().length > 0 && state.view === 'overview') state.view = 'students';
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
