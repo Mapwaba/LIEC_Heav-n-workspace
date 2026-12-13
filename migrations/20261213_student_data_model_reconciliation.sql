@@ -6,14 +6,15 @@
 
 BEGIN;
 
--- 1. Prospects: Reconcile is_active as a generated column derived authoritatively from lifecycle_status
---    INACTIVE -> is_active = FALSE; all active states -> is_active = TRUE.
+-- 1. Prospects: Reconcile is_active as a fail-closed generated column derived from lifecycle_status
+--    ACTIVE -> is_active = TRUE; INACTIVE, NULL, or any unexpected value -> is_active = FALSE.
+--    Does NOT automatically convert legacy NULL rows to ACTIVE.
 ALTER TABLE public.prospects
-  ADD COLUMN IF NOT EXISTS lifecycle_status VARCHAR(32) DEFAULT 'ACTIVE';
+  ADD COLUMN IF NOT EXISTS lifecycle_status VARCHAR(32);
 
 ALTER TABLE public.prospects
   ADD COLUMN IF NOT EXISTS is_active BOOLEAN
-  GENERATED ALWAYS AS (COALESCE(lifecycle_status, 'ACTIVE') <> 'INACTIVE') STORED;
+  GENERATED ALWAYS AS (UPPER(TRIM(COALESCE(lifecycle_status, ''))) = 'ACTIVE') STORED;
 
 -- 2. Prospects: Optional FK to candidats.id (public applications do NOT require a prospect)
 ALTER TABLE public.prospects

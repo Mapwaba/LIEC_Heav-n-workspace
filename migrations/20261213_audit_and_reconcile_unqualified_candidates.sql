@@ -22,19 +22,33 @@ WHERE p.converted_candidate_ref IS NOT NULL
     SELECT 1 FROM public.candidats c WHERE LOWER(c.ref) = LOWER(p.converted_candidate_ref)
   );
 
--- C. PROPOSED REVERSIBLE RECONCILIATION FOR SARAH KIMVWETE (Candidate ID 21, #CAN-2025-050)
+-- C. PROPOSED REVERSIBLE, IDEMPOTENT RECONCILIATION FOR SARAH KIMVWETE (Candidate ID 21, #CAN-2025-050)
+--    Uses CTE so audit_logs entry is inserted ONLY when exactly 1 candidate row is updated
+--    (repeat execution updates 0 rows and inserts 0 duplicate audit entries).
 --    Preserves candidate record, DEM-2025-096, documents, notes, and audit history.
---    Reconciles contradictory qualification_status = 'QUALIFIED' (with qualified_at IS NULL,
---    registration_completed = false, first_instalment_paid = false) -> 'PENDING_QUALIFICATION'.
 /*
 BEGIN;
-UPDATE public.candidats
-SET qualification_status = 'PENDING_QUALIFICATION',
-    updated_at = NOW()
-WHERE id = 21
-  AND ref = '#CAN-2025-050'
-  AND qualified_at IS NULL
-  AND COALESCE(registration_completed, FALSE) = FALSE
-  AND COALESCE(first_instalment_paid, FALSE) = FALSE;
+
+WITH updated AS (
+  UPDATE public.candidats
+  SET qualification_status = 'PENDING_QUALIFICATION',
+      updated_at = NOW()
+  WHERE id = 21
+    AND ref = '#CAN-2025-050'
+    AND qualification_status = 'QUALIFIED'
+    AND qualified_at IS NULL
+    AND COALESCE(registration_completed, FALSE) = FALSE
+    AND COALESCE(first_instalment_paid, FALSE) = FALSE
+  RETURNING id, ref
+)
+INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
+SELECT
+  'bmapwabantoro@liecconsulting.com',
+  'RECONCILE_UNQUALIFIED_CANDIDATE',
+  updated.ref,
+  'Succès',
+  'Reconciled contradictory QUALIFIED status (qualified_at NULL, registration/payment false) -> PENDING_QUALIFICATION; record & history preserved.'
+FROM updated;
+
 COMMIT;
 */
