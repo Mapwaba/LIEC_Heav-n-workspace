@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isExcludedFromActiveCandidates } from '@/lib/prospectPromotionGuard';
 import { getDb } from '@/lib/db';
 import {
   authenticateServerRequest,
@@ -80,7 +81,21 @@ export async function GET(req: NextRequest) {
     // Apply Access Matrix according to PDF Section 3
     let filteredDemandes = demandesRes.rows;
     let filteredProspects = prospectsRes.rows;
-    let filteredCandidats = parsedCandidats;
+    // Exclude invalid unqualified promotions (inactive prospects deactivated before qualification)
+    // while preserving legitimately qualified candidates (including those later Dropped / cancelled).
+    const prospectByRef = new Map<string, any>();
+    const prospectByEmail = new Map<string, any>();
+    for (const p of prospectsRes.rows || []) {
+      if (p.converted_candidate_ref) prospectByRef.set(String(p.converted_candidate_ref).toLowerCase(), p);
+      if (p.email) prospectByEmail.set(String(p.email).toLowerCase(), p);
+    }
+    let filteredCandidats = parsedCandidats.filter((c: any) => {
+      const linked =
+        prospectByRef.get(String(c.ref || '').toLowerCase()) ||
+        prospectByEmail.get(String(c.email || '').toLowerCase()) ||
+        null;
+      return !isExcludedFromActiveCandidates(c, linked);
+    });
     let filteredAviRequests = aviRes.rows;
     let filteredInvoices = invoicesRes.rows;
     let filteredAuditLogs = auditRes.rows;
