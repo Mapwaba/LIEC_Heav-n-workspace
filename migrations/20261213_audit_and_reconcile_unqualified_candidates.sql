@@ -37,7 +37,8 @@ DECLARE
   v_count INTEGER;
 BEGIN
   UPDATE public.candidats
-  SET qualification_status = 'PENDING_QUALIFICATION'
+  SET qualification_status = 'PENDING_QUALIFICATION',
+      updated_at = NOW()
   WHERE id = 21
     AND ref = '#CAN-2025-050'
     AND qualification_status = 'QUALIFIED'
@@ -53,12 +54,13 @@ BEGIN
     RAISE EXCEPTION 'RECONCILIATION_ABORTED_MULTIPLE_ROWS: Expected 1 row, matched % rows.', v_count;
   END IF;
 
-  INSERT INTO public.audit_logs (actor, action, entity_ref, outcome)
+  INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
   VALUES (
     'bmapwabantoro@liecconsulting.com',
-    'RECONCILE_UNQUALIFIED_CANDIDATE: #CAN-2025-050 QUALIFIED -> PENDING_QUALIFICATION (record & history preserved)',
+    'RECONCILE_UNQUALIFIED_CANDIDATE',
     '#CAN-2025-050',
-    'Succès'
+    'Succès',
+    'Reconciled contradictory QUALIFIED status (qualified_at NULL, registration/payment false) -> PENDING_QUALIFICATION; record & history preserved.'
   );
 END $$;
 
