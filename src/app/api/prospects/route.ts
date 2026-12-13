@@ -941,8 +941,9 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Prospect not found.' }, { status: 404 });
     }
 
-    // STRICT BUSINESS RULE: Inactive prospects (Dropped Programme / Not Pursuing) cannot be promoted or qualified
+    // STRICT BUSINESS RULE: Inactive prospects (lifecycle_status = 'INACTIVE', Dropped Programme / Not Pursuing) cannot be promoted or qualified
     if (
+      String(currProspect.lifecycle_status || '').toUpperCase() === 'INACTIVE' ||
       currProspect.is_active === false ||
       currProspect.deactivation_reason === 'Dropped Programme' ||
       currProspect.deactivation_reason === 'Not Pursuing'

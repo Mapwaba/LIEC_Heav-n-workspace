@@ -68,9 +68,10 @@ export async function GET(req: NextRequest) {
     const includeInvalid = searchParams.get('include_invalid') === '1';
     const inactiveProspectRes = await db
       .query(
-        `SELECT converted_candidate_ref, email, is_active, deactivation_reason, qualification_completed
+        `SELECT converted_candidate_ref, email, lifecycle_status, deactivation_reason, qualification_completed
          FROM prospects
-         WHERE is_active = FALSE OR deactivation_reason IN ('Dropped Programme', 'Not Pursuing')`
+         WHERE UPPER(COALESCE(lifecycle_status, 'ACTIVE')) = 'INACTIVE'
+            OR deactivation_reason IN ('Dropped Programme', 'Not Pursuing')`
       )
       .catch(() => ({ rows: [] }));
     const inactiveByRef = new Map<string, any>();
