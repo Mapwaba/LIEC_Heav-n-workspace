@@ -98,17 +98,20 @@ test('Scenario 16: Sarah KIMVWETE contradictory record excluded from active enro
   assert.equal(isExcludedFromActiveCandidates(sarahCand, sarahProspect), true);
 });
 
-test('Scenario 17: Fail-closed generated is_active & optional FK present in migration SQL (no NULL->ACTIVE backfill)', () => {
+test('Scenario 17: Dependency-aware fail-closed generated is_active & optional FK present in migration SQL', () => {
   const sql = fs.readFileSync(new URL('../migrations/20261213_student_data_model_reconciliation.sql', import.meta.url), 'utf8');
+  assert.ok(sql.includes('pg_get_expr(d.adbin, d.adrelid)'));
   assert.ok(sql.includes("GENERATED ALWAYS AS (UPPER(TRIM(COALESCE(lifecycle_status, ''))) = 'ACTIVE') STORED"));
   assert.ok(sql.includes('converted_candidate_id INTEGER REFERENCES public.candidats(id)'));
 });
 
-test('Scenario 18: Sarah reconciliation SQL uses CTE for atomic idempotent audit_logs insertion', () => {
+test('Scenario 18: Sarah reconciliation SQL enforces 0-row/multi-row abort, atomic audit_logs insert, and #-normalised orphan detection', () => {
   const sql = fs.readFileSync(new URL('../migrations/20261213_audit_and_reconcile_unqualified_candidates.sql', import.meta.url), 'utf8');
-  assert.ok(sql.includes('WITH updated AS'));
+  assert.ok(sql.includes('RECONCILIATION_ABORTED_ZERO_ROWS'));
+  assert.ok(sql.includes('RECONCILIATION_ABORTED_MULTIPLE_ROWS'));
   assert.ok(sql.includes('INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)'));
   assert.ok(sql.includes('bmapwabantoro@liecconsulting.com'));
+  assert.ok(sql.includes("LTRIM(LOWER(c.ref), '#') = LTRIM(LOWER(p.converted_candidate_ref), '#')"));
 });
 
 console.log(`ALL STUDENT DATA MODEL RECONCILIATION TESTS PASSED (${passed}/${passed})`);
