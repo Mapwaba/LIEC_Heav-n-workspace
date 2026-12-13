@@ -109,7 +109,7 @@ test('Scenario 18: Sarah reconciliation SQL enforces 0-row/multi-row abort, atom
   const sql = fs.readFileSync(new URL('../migrations/20261213_audit_and_reconcile_unqualified_candidates.sql', import.meta.url), 'utf8');
   assert.ok(sql.includes('RECONCILIATION_ABORTED_ZERO_ROWS'));
   assert.ok(sql.includes('RECONCILIATION_ABORTED_MULTIPLE_ROWS'));
-  assert.ok(sql.includes('INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)'));
+  assert.ok(sql.includes('INSERT INTO public.audit_logs (actor, action, entity_ref, outcome)'));
   assert.ok(sql.includes('bmapwabantoro@liecconsulting.com'));
   assert.ok(sql.includes("LTRIM(LOWER(c.ref), '#') = LTRIM(LOWER(p.converted_candidate_ref), '#')"));
 });
