@@ -4,6 +4,7 @@ import { authenticateServerRequest, evaluateModuleAccess, applyFieldLevelAcl } f
 import { allocateCandidatRef } from '../../../lib/referenceAllocator';
 import { emitStudentRecordUpdatedEvent } from '../../../lib/collaborationSchema';
 import { isRecordClosed } from '../../../lib/studentLifecycle';
+import { isExcludedFromActiveCandidates } from '../../../lib/prospectPromotionGuard';
 
 function corsHeaders() {
   return {
@@ -64,7 +65,30 @@ export async function GET(req: NextRequest) {
     }
 
     const res = await db.query(query, params);
-    const parsed = res.rows.map((row: any) => {
+    const includeInvalid = searchParams.get('include_invalid') === '1';
+    const inactiveProspectRes = await db
+      .query(
+        `SELECT converted_candidate_ref, email, is_active, deactivation_reason, qualification_completed
+         FROM prospects
+         WHERE is_active = FALSE OR deactivation_reason IN ('Dropped Programme', 'Not Pursuing')`
+      )
+      .catch(() => ({ rows: [] }));
+    const inactiveByRef = new Map<string, any>();
+    const inactiveByEmail = new Map<string, any>();
+    for (const p of inactiveProspectRes.rows || []) {
+      if (p.converted_candidate_ref) inactiveByRef.set(String(p.converted_candidate_ref).toLowerCase(), p);
+      if (p.email) inactiveByEmail.set(String(p.email).toLowerCase(), p);
+    }
+    const filteredRows = includeInvalid
+      ? res.rows
+      : res.rows.filter((row: any) => {
+          const linked =
+            inactiveByRef.get(String(row.ref || '').toLowerCase()) ||
+            inactiveByEmail.get(String(row.email || '').toLowerCase()) ||
+            null;
+          return !isExcludedFromActiveCandidates(row, linked);
+        });
+    const parsed = filteredRows.map((row: any) => {
       const base = {
         ...row,
         jalons: JSON.parse(row.jalons_json || '[]'),

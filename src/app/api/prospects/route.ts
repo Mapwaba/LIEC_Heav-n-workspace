@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { validateProspectPromotion } from '@/lib/prospectPromotionGuard';
 import { getDb } from '../../../lib/db';
 import { authenticateServerRequest, canAssignAdvisor, canPerformManualStatusOverride, canVerifyFinancialPayments, canManageProspects } from '../../../lib/rbac';
 import { sendAdvisorAssignmentEmail } from '../../../lib/emailService';
@@ -938,6 +939,21 @@ export async function PATCH(req: NextRequest) {
     const currProspect = currProspectRes.rows[0];
     if (!currProspect) {
       return NextResponse.json({ error: 'Prospect not found.' }, { status: 404 });
+    }
+
+    // STRICT BUSINESS RULE: Inactive prospects (Dropped Programme / Not Pursuing) cannot be promoted or qualified
+    if (
+      currProspect.is_active === false ||
+      currProspect.deactivation_reason === 'Dropped Programme' ||
+      currProspect.deactivation_reason === 'Not Pursuing'
+    ) {
+      return NextResponse.json(
+        {
+          error: `Promotion blocked: Prospect is inactive (${currProspect.deactivation_reason || 'Deactivated'}). Reactivate the prospect and re-evaluate qualification before progressing.`,
+          code: 'PROSPECT_INACTIVE_PROMOTION_BLOCKED',
+        },
+        { status: 409 }
+      );
     }
 
     // STRICT BUSINESS RULE: Stage 4 (Qualified) requires all 3 conditions:
