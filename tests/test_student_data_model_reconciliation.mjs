@@ -91,11 +91,27 @@ test('Scenario 15: Qualified candidate later marked Dropped / cancelled remains 
   assert.equal(isExcludedFromActiveCandidates(c, null), false);
 });
 
-test('Scenario 16: Sarah KIMVWETE contradictory record excluded from active enrolled KPIs without deletion', () => {
-  const sarahCand = { id: 21, ref: '#CAN-2025-050', qualification_status: 'QUALIFIED', qualified_at: null, registration_completed: false, first_instalment_paid: false };
+test('Scenario 16: Sarah KIMVWETE reconciled record (#CAN-2025-050, PENDING_QUALIFICATION) excluded from active enrolled KPIs without deletion', () => {
+  const sarahCand = { id: 21, ref: '#CAN-2025-050', qualification_status: 'PENDING_QUALIFICATION', qualified_at: null, registration_completed: false, first_instalment_paid: false };
   const sarahProspect = { id: 30, lifecycle_status: 'INACTIVE', deactivation_reason: 'Not Pursuing', converted_candidate_ref: null };
   assert.equal(isCandidateTrulyQualified(sarahCand), false);
   assert.equal(isExcludedFromActiveCandidates(sarahCand, sarahProspect), true);
+});
+
+test('Scenario 19: All 8 legacy QUALIFIED candidates remain visible in active lists and enrolment KPIs despite unset legacy columns', () => {
+  const legacyCandidates = [
+    { id: 15, ref: '#CAN-2025-044', qualification_status: 'QUALIFIED', qualified_at: null, registration_completed: false, first_instalment_paid: false },
+    { id: 17, ref: '#CAN-2025-046', qualification_status: 'QUALIFIED', qualified_at: null, registration_completed: false, first_instalment_paid: false },
+    { id: 18, ref: '#CAN-2025-047', qualification_status: 'QUALIFIED', qualified_at: null, registration_completed: false, first_instalment_paid: false },
+    { id: 19, ref: '#CAN-2025-048', qualification_status: 'QUALIFIED', qualified_at: null, registration_completed: false, first_instalment_paid: false },
+    { id: 20, ref: '#CAN-2025-049', qualification_status: 'QUALIFIED', qualified_at: null, registration_completed: false, first_instalment_paid: false },
+    { id: 24, ref: '#CAN-2025-053', qualification_status: 'QUALIFIED', qualified_at: '2026-11-05T23:40:47.537295Z', registration_completed: false, first_instalment_paid: false },
+    { id: 25, ref: '#CAN-2025-054', qualification_status: 'QUALIFIED', qualified_at: null, registration_completed: false, first_instalment_paid: false },
+    { id: 26, ref: '#CAN-2025-055', qualification_status: 'QUALIFIED', qualified_at: '2026-11-05T23:40:34.657Z', registration_completed: false, first_instalment_paid: false },
+  ];
+  for (const c of legacyCandidates) {
+    assert.equal(isExcludedFromActiveCandidates(c, null), false, `Legacy candidate ${c.ref} must NOT be excluded`);
+  }
 });
 
 test('Scenario 17: Dependency-aware fail-closed generated is_active & optional FK present in migration SQL', () => {

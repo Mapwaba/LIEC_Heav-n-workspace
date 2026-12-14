@@ -166,29 +166,29 @@ export function isExcludedFromActiveCandidates(
   candidate: CandidateRecord,
   linkedProspect?: ProspectRecord | null
 ): boolean {
+  // 1. Explicit authoritative invalid-promotion integrity flag
   if (candidate.promotion_integrity_status === 'INVALID_UNQUALIFIED_PROMOTION') {
     return true;
   }
 
-  // If candidate was legitimately qualified, NEVER exclude due to prospect deactivation rules
-  // (e.g. a qualified student who later becomes Dropped / cancelled follows student lifecycle rules).
+  // 2. Explicit pre-qualification / pending-qualification status (e.g. reconciled #CAN-2025-050)
+  if ((candidate.qualification_status || '').trim().toUpperCase() === 'PENDING_QUALIFICATION') {
+    return true;
+  }
+
+  // 3. Preserve legitimately qualified candidates (including legacy QUALIFIED records whose
+  //    historical qualified_at / registration_completed / first_instalment_paid columns were
+  //    unset, as well as qualified students later marked Dropped / cancelled).
   const isLegitimatelyQualified =
-    isCandidateTrulyQualified(candidate) || Boolean(linkedProspect?.qualification_completed);
+    isCandidateTrulyQualified(candidate) ||
+    (candidate.qualification_status || '').trim().toUpperCase() === 'QUALIFIED' ||
+    Boolean(linkedProspect?.qualification_completed);
 
   if (isLegitimatelyQualified) {
     return false;
   }
 
-  // Contradictory record: marked QUALIFIED without qualified_at AND without registration/payment
-  if (
-    candidate.qualification_status === 'QUALIFIED' &&
-    !candidate.qualified_at &&
-    candidate.registration_completed === false &&
-    candidate.first_instalment_paid === false
-  ) {
-    return true;
-  }
-
+  // 4. Only apply linked-prospect inactivity when the candidate itself is NOT qualified
   if (isProspectInactive(linkedProspect)) {
     return true;
   }
