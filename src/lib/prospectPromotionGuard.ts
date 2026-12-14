@@ -171,7 +171,16 @@ export function isExcludedFromActiveCandidates(
     return true;
   }
 
-  // 2. Explicit pre-qualification / pending-qualification status (e.g. reconciled #CAN-2025-050)
+  // 2. Preserve public applications awaiting eligibility review in the review workflow
+  //    (they are still excluded from enrolled counts via isCandidateTrulyQualified === false).
+  if (
+    candidate.entry_route === 'public_application_portal' &&
+    (candidate.qualification_status || '').trim().toUpperCase() === 'PENDING_QUALIFICATION'
+  ) {
+    return false;
+  }
+
+  // 3. Explicit pre-qualification / pending-qualification status (e.g. reconciled #CAN-2025-050)
   if ((candidate.qualification_status || '').trim().toUpperCase() === 'PENDING_QUALIFICATION') {
     return true;
   }
