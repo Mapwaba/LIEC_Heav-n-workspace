@@ -16,6 +16,7 @@ export interface ProspectRecord {
   id?: number;
   stage?: string | null;
   pre_deactivation_stage?: string | null;
+  lifecycle_status?: string | null;
   is_active?: boolean | null;
   deactivation_reason?: string | null;
   eligibility_status?: string | null;
@@ -23,14 +24,46 @@ export interface ProspectRecord {
   first_instalment_paid?: boolean | null;
   qualification_completed?: boolean | null;
   converted_candidate_ref?: string | null;
+  converted_candidate_id?: number | null;
 }
 
 export interface CandidateRecord {
+  id?: number;
   ref?: string | null;
+  entry_route?: 'prospect_crm' | 'public_application_portal' | string | null;
   qualified_at?: string | null;
+  qualification_status?: string | null;
+  registration_completed?: boolean | null;
+  first_instalment_paid?: boolean | null;
   admission_status?: string | null;
   procedure_status?: string | null;
+  closure_status?: string | null;
   promotion_integrity_status?: string | null;
+}
+
+export function isProspectInactive(prospect?: ProspectRecord | null): boolean {
+  if (!prospect) return false;
+  const lc = (prospect.lifecycle_status || '').trim().toUpperCase();
+  const reason = (prospect.deactivation_reason || '').trim();
+  return (
+    lc === 'INACTIVE' ||
+    prospect.is_active === false ||
+    BLOCKING_DEACTIVATION_REASONS.includes(reason as any)
+  );
+}
+
+/**
+ * Authoritative qualification check for a candidate record (Route A & Route B):
+ * A record is NOT truly qualified merely because qualification_status === 'QUALIFIED'
+ * if qualified_at is NULL or mandatory gates (registration, first instalment) are false.
+ */
+export function isCandidateTrulyQualified(candidate: CandidateRecord): boolean {
+  if (candidate.qualified_at) return true;
+  return (
+    candidate.qualification_status === 'QUALIFIED' &&
+    Boolean(candidate.registration_completed) &&
+    Boolean(candidate.first_instalment_paid)
+  );
 }
 
 export interface PromotionValidationResult {
@@ -49,16 +82,13 @@ export function validateProspectPromotion(
     existingCandidateRef?: string | null;
   } = {}
 ): PromotionValidationResult {
-  // 1. Deactivation / Inactive guard (Dropped Programme, Not Pursuing, is_active === false)
+  // 1. Deactivation / Inactive guard (lifecycle_status === 'INACTIVE', is_active === false, Dropped Programme, Not Pursuing)
   const reason = (prospect.deactivation_reason || '').trim();
-  if (
-    prospect.is_active === false ||
-    BLOCKING_DEACTIVATION_REASONS.includes(reason as any)
-  ) {
+  if (isProspectInactive(prospect)) {
     return {
       allowed: false,
       code: 'PROSPECT_INACTIVE_PROMOTION_BLOCKED',
-      error: `Promotion blocked: Prospect is inactive (${reason || 'Deactivated'}). Inactive prospects cannot be promoted to Candidates & Files.`,
+      error: `Promotion blocked: Prospect is inactive (${reason || prospect.lifecycle_status || 'INACTIVE'}). Inactive prospects cannot be promoted to Candidates & Files.`,
     };
   }
 
@@ -136,24 +166,39 @@ export function isExcludedFromActiveCandidates(
   candidate: CandidateRecord,
   linkedProspect?: ProspectRecord | null
 ): boolean {
+  // 1. Explicit authoritative invalid-promotion integrity flag
   if (candidate.promotion_integrity_status === 'INVALID_UNQUALIFIED_PROMOTION') {
     return true;
   }
 
-  // If candidate was legitimately qualified, NEVER exclude due to prospect deactivation rules
-  // (e.g. a qualified student who later becomes Dropped / cancelled follows student lifecycle rules).
+  // 2. Preserve public applications awaiting eligibility review in the review workflow
+  //    (they are still excluded from enrolled counts via isCandidateTrulyQualified === false).
+  if (
+    candidate.entry_route === 'public_application_portal' &&
+    (candidate.qualification_status || '').trim().toUpperCase() === 'PENDING_QUALIFICATION'
+  ) {
+    return false;
+  }
+
+  // 3. Explicit pre-qualification / pending-qualification status (e.g. reconciled #CAN-2025-050)
+  if ((candidate.qualification_status || '').trim().toUpperCase() === 'PENDING_QUALIFICATION') {
+    return true;
+  }
+
+  // 3. Preserve legitimately qualified candidates (including legacy QUALIFIED records whose
+  //    historical qualified_at / registration_completed / first_instalment_paid columns were
+  //    unset, as well as qualified students later marked Dropped / cancelled).
   const isLegitimatelyQualified =
-    Boolean(candidate.qualified_at) || Boolean(linkedProspect?.qualification_completed);
+    isCandidateTrulyQualified(candidate) ||
+    (candidate.qualification_status || '').trim().toUpperCase() === 'QUALIFIED' ||
+    Boolean(linkedProspect?.qualification_completed);
 
   if (isLegitimatelyQualified) {
     return false;
   }
 
-  if (
-    linkedProspect &&
-    (linkedProspect.is_active === false ||
-      BLOCKING_DEACTIVATION_REASONS.includes((linkedProspect.deactivation_reason || '').trim() as any))
-  ) {
+  // 4. Only apply linked-prospect inactivity when the candidate itself is NOT qualified
+  if (isProspectInactive(linkedProspect)) {
     return true;
   }
 
