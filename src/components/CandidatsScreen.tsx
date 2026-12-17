@@ -1217,8 +1217,7 @@ export default function CandidatsScreen({
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_COMPLETE', note: note.trim() }),
                       });
-                      if (res.ok) { onNotify(isEn ? 'Student record closed as Closed Complete.' : 'Dossier clôturé (Complet).'); onRefresh?.(); }
-                      else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Closure failed.'); }
+                      const data = await res.json().catch(() => ({})); if (res.ok && data?.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record closed as Closed Complete.' : 'Dossier clôturé (Complet).'); } else { onNotify(data?.error || 'Closure failed.'); }
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
                   >
@@ -1238,8 +1237,7 @@ export default function CandidatsScreen({
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_INCOMPLETE', note: note.trim() }),
                       });
-                      if (res.ok) { onNotify(isEn ? 'Student record closed as Closed Incomplete.' : 'Dossier clôturé (Incomplet).'); onRefresh?.(); }
-                      else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Closure failed.'); }
+                      const data = await res.json().catch(() => ({})); if (res.ok && data?.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record closed as Closed Incomplete.' : 'Dossier clôturé (Incomplet).'); } else { onNotify(data?.error || 'Closure failed.'); }
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
                   >
@@ -1276,12 +1274,12 @@ export default function CandidatsScreen({
                         reopenReason: reason.trim(),
                       }),
                     });
-                    if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    if (res.ok && data?.ok && data?.is_closed === false) {
                       await onRefresh?.();
                       onNotify(isEn ? 'Student record reopened.' : 'Dossier étudiant rouvert.');
                     } else {
-                      const err = await res.json().catch(() => ({}));
-                      onNotify(err.error || 'Reopen failed.');
+                      onNotify(data?.error || (isEn ? 'Reopen failed: record state did not unlock.' : 'Échec de réouverture : le dossier reste verrouillé.'));
                     }
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 text-[#0f3d4c] border border-slate-300 shadow-xs transition cursor-pointer"
@@ -2192,8 +2190,7 @@ export default function CandidatsScreen({
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_COMPLETE', note: note.trim() }),
                             });
-                            if (res.ok) { onNotify(isEn ? 'Student record closed as Closed Complete.' : 'Dossier clôturé (Complet).'); onRefresh?.(); }
-                            else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Closure failed.'); }
+                            const data = await res.json().catch(() => ({})); if (res.ok && data?.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record closed as Closed Complete.' : 'Dossier clôturé (Complet).'); } else { onNotify(data?.error || 'Closure failed.'); }
                           }}
                           className="px-2.5 py-1 rounded-lg bg-[#092342] hover:bg-[#12365a] text-white text-[11px] font-bold cursor-pointer"
                         >
@@ -2213,8 +2210,7 @@ export default function CandidatsScreen({
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_INCOMPLETE', note: note.trim() }),
                             });
-                            if (res.ok) { onNotify(isEn ? 'Student record closed as Closed Incomplete.' : 'Dossier clôturé (Incomplet).'); onRefresh?.(); }
-                            else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Closure failed.'); }
+                            const data = await res.json().catch(() => ({})); if (res.ok && data?.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record closed as Closed Incomplete.' : 'Dossier clôturé (Incomplet).'); } else { onNotify(data?.error || 'Closure failed.'); }
                           }}
                           className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
                         >
@@ -2236,8 +2232,9 @@ export default function CandidatsScreen({
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ ref: selectedCandidat.ref, action: 'reopen_student', reason: reason.trim() }),
                           });
-                          if (res.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record reopened.' : 'Dossier réouvert.'); }
-                          else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Reopen failed.'); }
+                          const data = await res.json().catch(() => ({}));
+                          if (res.ok && data?.ok && data?.closure_status === null) { await onRefresh?.(); onNotify(isEn ? 'Student record reopened.' : 'Dossier réouvert.'); }
+                          else { onNotify(data?.error || 'Reopen failed.'); }
                         }}
                         className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
                       >

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   LayoutGrid,
@@ -42,6 +42,7 @@ import ProspectsScreen from '@/components/ProspectsScreen';
 import CandidatsScreen from '@/components/CandidatsScreen';
 import AccommodationScreen from '@/components/AccommodationScreen';
 import { computeModuleCounters, ModuleCounters } from '@/lib/moduleCounters';
+import { createLatestRequestGuard } from '@/lib/requestSequenceGuard';
 import ProgrammeReportsScreen from '@/components/ProgrammeReportsScreen';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import {
@@ -381,7 +382,10 @@ export default function LiecWorkspacePage() {
     } catch {}
   }, []);
 
+  const workspaceFetchGuardRef = useRef(createLatestRequestGuard());
+
   const fetchWorkspace = useCallback(async (overrideEmail?: string) => {
+    const seq = workspaceFetchGuardRef.current.next();
     try {
       const activeEmail =
         overrideEmail ||
@@ -391,9 +395,11 @@ export default function LiecWorkspacePage() {
         cache: 'no-store',
         headers: { 'x-user-email': activeEmail },
       });
+      if (!workspaceFetchGuardRef.current.isLatest(seq)) return;
       if (!res.ok) {
         if (res.status === 403) {
           const errData = await res.json().catch(() => null);
+          if (!workspaceFetchGuardRef.current.isLatest(seq)) return;
           if (errData?.requirePasswordChange) {
             router.replace('/login?status=password_change_required');
             return;
@@ -403,6 +409,7 @@ export default function LiecWorkspacePage() {
         return;
       }
       const data = await res.json();
+      if (!workspaceFetchGuardRef.current.isLatest(seq)) return;
       setDbEngine(data.engine || 'postgresql');
       setDemandes(data.demandes || []);
       setDemandeNotes(data.demandeNotes || []);
