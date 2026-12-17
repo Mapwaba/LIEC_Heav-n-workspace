@@ -41,6 +41,7 @@ import DemandesScreen from '@/components/DemandesScreen';
 import ProspectsScreen from '@/components/ProspectsScreen';
 import CandidatsScreen from '@/components/CandidatsScreen';
 import AccommodationScreen from '@/components/AccommodationScreen';
+import { computeModuleCounters, ModuleCounters } from '@/lib/moduleCounters';
 import ProgrammeReportsScreen from '@/components/ProgrammeReportsScreen';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import {
@@ -158,6 +159,7 @@ export default function LiecWorkspacePage() {
   const [accommodationRequests, setAccommodationRequests] = useState<any[]>([]);
   const [prepaPayments, setPrepaPayments] = useState<any[]>([]);
   const [prepaReceipts, setPrepaReceipts] = useState<any[]>([]);
+  const [serverModuleCounters, setServerModuleCounters] = useState<ModuleCounters | null>(null);
 
   // Session Inactivity Timeout State (Enforces 10 to 30 min Range)
   const [sessionTimeouts, setSessionTimeouts] = useState<any[]>([]);
@@ -417,6 +419,7 @@ export default function LiecWorkspacePage() {
       if (data.accommodationRequests) setAccommodationRequests(data.accommodationRequests);
       if (data.prepaPayments) setPrepaPayments(data.prepaPayments);
       if (data.prepaReceipts) setPrepaReceipts(data.prepaReceipts);
+      if (data.moduleCounters) setServerModuleCounters(data.moduleCounters);
       if (activeEmail) {
         fetchReadNotifications(activeEmail);
         checkTourStatus(activeEmail);
@@ -1339,10 +1342,37 @@ export default function LiecWorkspacePage() {
   };
 
 
-  const newDemandesBadgeCount = (demandes || []).filter((d) => {
-    const s = String(d.status || '').toLowerCase();
-    return s === 'new' || s === 'nouvelle';
-  }).length;
+  // Cross-session & background arrival sync: refresh workspace counters on tab focus / visibility return
+  useEffect(() => {
+    if (!isAuthenticated || !currentUser?.email) return;
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchWorkspace(currentUser.email);
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const syncInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchWorkspace(currentUser.email);
+      }
+    }, 60000);
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      clearInterval(syncInterval);
+    };
+  }, [isAuthenticated, currentUser?.email, fetchWorkspace]);
+
+  const moduleCounters = useMemo<ModuleCounters>(() => {
+    if (serverModuleCounters) return serverModuleCounters;
+    return computeModuleCounters({
+      demandes,
+      prospects,
+      candidats,
+      accommodationRequests,
+    });
+  }, [serverModuleCounters, demandes, prospects, candidats, accommodationRequests]);
 
   const activeStaffList = useMemo(() => {
     return (users || [])
@@ -1505,11 +1535,23 @@ export default function LiecWorkspacePage() {
       id: 'demandes',
       label: tabLabels.demandes,
       icon: Inbox,
-      badge: newDemandesBadgeCount > 0 ? newDemandesBadgeCount : undefined,
+      badge: moduleCounters.demandes > 0 ? moduleCounters.demandes : undefined,
       badgeTone: 'mint',
     },
-    { id: 'prospects', label: tabLabels.prospects, icon: Contact },
-    { id: 'candidats', label: tabLabels.candidats, icon: GraduationCap },
+    {
+      id: 'prospects',
+      label: tabLabels.prospects,
+      icon: Contact,
+      badge: moduleCounters.prospects > 0 ? moduleCounters.prospects : undefined,
+      badgeTone: 'mint',
+    },
+    {
+      id: 'candidats',
+      label: tabLabels.candidats,
+      icon: GraduationCap,
+      badge: moduleCounters.candidats > 0 ? moduleCounters.candidats : undefined,
+      badgeTone: 'mint',
+    },
     {
       id: 'prepa',
       label: tabLabels.prepa,
@@ -1518,9 +1560,21 @@ export default function LiecWorkspacePage() {
       badgeTone: 'gold',
     },
     { id: 'services', label: tabLabels.services, icon: Share2 },
-    { id: 'accommodation', label: tabLabels.accommodation, icon: Home },
+    {
+      id: 'accommodation',
+      label: tabLabels.accommodation,
+      icon: Home,
+      badge: moduleCounters.accommodation > 0 ? moduleCounters.accommodation : undefined,
+      badgeTone: 'mint',
+    },
     { id: 'programme_reports', label: tabLabels.programme_reports, icon: TrendingUp },
-    { id: 'contenus', label: tabLabels.contenus, icon: FileText },
+    {
+      id: 'contenus',
+      label: tabLabels.contenus,
+      icon: FileText,
+      badge: moduleCounters.contenus > 0 ? moduleCounters.contenus : undefined,
+      badgeTone: 'mint',
+    },
     { id: 'rapports', label: tabLabels.rapports, icon: BarChart3 },
   ];
 
