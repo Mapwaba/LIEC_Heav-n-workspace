@@ -4,7 +4,11 @@ import { getDb } from '@/lib/db';
 import { allocateDemandeRef } from '@/lib/referenceAllocator';
 import { authenticateServerRequest, evaluateModuleAccess } from '@/lib/rbac';
 import { ensurePublicIntakeSchema } from '@/lib/publicIntakeSchema';
-import { normalizeIntakeToEnglish } from '@/lib/intakeTranslator';
+import {
+  normalizeIntakeToEnglish,
+  canRetryIntakeTranslation,
+  mergeTranslationRetryResult,
+} from '@/lib/intakeTranslator';
 
 const MAX_REPLAY_WINDOW_SEC = 300; // 5 minutes
 
@@ -241,30 +245,44 @@ export async function POST(req: NextRequest) {
 
     // Best-effort free English normalisation (original columns remain untouched; never blocks or fails intake)
     try {
-      const tr = await normalizeIntakeToEnglish({
+      const existingRes = await db.query(
+        `SELECT intake_translation_status, intake_translation_source_hash,
+                intake_english_translations_json, intake_translated_at
+         FROM demandes WHERE ref = $1`,
+        [ref]
+      );
+      const existing = existingRes.rows?.[0] || {};
+      const candidateTr = await normalizeIntakeToEnglish({
         current_activity: currentActivity || null,
         budget_range: budgetRange || null,
         program,
       });
-      await db.query(
-        `UPDATE demandes SET
-           intake_original_language = $1,
-           intake_english_translations_json = $2::jsonb,
-           intake_translation_status = $3,
-           intake_translation_source_hash = $4,
-           intake_translated_at = $5,
-           intake_translation_error = $6
-         WHERE ref = $7`,
-        [
-          tr.original_language,
-          tr.english_translations ? JSON.stringify(tr.english_translations) : null,
-          tr.translation_status,
-          tr.source_hash,
-          tr.translated_at,
-          tr.translation_error,
-          ref,
-        ]
-      );
+      if (canRetryIntakeTranslation(existing, candidateTr.source_hash)) {
+        const tr = mergeTranslationRetryResult(existing, candidateTr);
+        await db.query(
+          `UPDATE demandes SET
+             intake_original_language = $1,
+             intake_english_translations_json = $2::jsonb,
+             intake_translation_status = $3,
+             intake_translation_source_hash = $4,
+             intake_translated_at = $5,
+             intake_translation_error = $6
+           WHERE ref = $7
+             AND (
+               COALESCE(intake_translation_status, '') NOT IN ('completed', 'not_needed')
+               OR intake_translation_source_hash IS DISTINCT FROM $4
+             )`,
+          [
+            tr.original_language,
+            tr.english_translations ? JSON.stringify(tr.english_translations) : null,
+            tr.translation_status,
+            tr.source_hash,
+            tr.translated_at,
+            tr.translation_error,
+            ref,
+          ]
+        );
+      }
     } catch {
       // Non-fatal: original application is already committed
     }
