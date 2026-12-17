@@ -257,3 +257,46 @@ export async function normalizeIntakeToEnglish(
     };
   }
 }
+
+/**
+ * Idempotency & preservation guard for bilingual intake translation retries:
+ * - Never overwrites an already-completed or not_needed translation for the same source_hash.
+ * - Permits retry only for pending or failed states (or when source content hash changed).
+ */
+export function canRetryIntakeTranslation(existing: {
+  intake_translation_status?: string | null;
+  intake_translation_source_hash?: string | null;
+  intake_english_translations_json?: Record<string, string> | null;
+}, incomingSourceHash: string): boolean {
+  const status = String(existing.intake_translation_status || '').trim().toLowerCase();
+  const sameHash = Boolean(existing.intake_translation_source_hash && existing.intake_translation_source_hash === incomingSourceHash);
+  if (sameHash && (status === 'completed' || status === 'not_needed')) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Safely merges a retry result without ever degrading an existing completed translation to failed.
+ */
+export function mergeTranslationRetryResult(
+  existing: {
+    intake_translation_status?: string | null;
+    intake_translation_source_hash?: string | null;
+    intake_english_translations_json?: Record<string, string> | null;
+    intake_translated_at?: string | null;
+  },
+  candidate: IntakeTranslationResult
+): IntakeTranslationResult {
+  if (!canRetryIntakeTranslation(existing, candidate.source_hash)) {
+    return {
+      original_language: candidate.original_language,
+      english_translations: existing.intake_english_translations_json || candidate.english_translations,
+      translation_status: (existing.intake_translation_status as TranslationStatus) || 'completed',
+      source_hash: existing.intake_translation_source_hash || candidate.source_hash,
+      translated_at: existing.intake_translated_at || candidate.translated_at,
+      translation_error: null,
+    };
+  }
+  return candidate;
+}
