@@ -1277,8 +1277,8 @@ export default function CandidatsScreen({
                       }),
                     });
                     if (res.ok) {
+                      await onRefresh?.();
                       onNotify(isEn ? 'Student record reopened.' : 'Dossier étudiant rouvert.');
-                      onRefresh?.();
                     } else {
                       const err = await res.json().catch(() => ({}));
                       onNotify(err.error || 'Reopen failed.');
@@ -2236,7 +2236,7 @@ export default function CandidatsScreen({
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ ref: selectedCandidat.ref, action: 'reopen_student', reason: reason.trim() }),
                           });
-                          if (res.ok) { onNotify(isEn ? 'Student record reopened.' : 'Dossier réouvert.'); onRefresh?.(); }
+                          if (res.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record reopened.' : 'Dossier réouvert.'); }
                           else { const e = await res.json().catch(() => ({})); onNotify(e.error || 'Reopen failed.'); }
                         }}
                         className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"

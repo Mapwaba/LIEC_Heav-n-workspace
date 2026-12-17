@@ -1118,7 +1118,8 @@ export async function PATCH(req: NextRequest) {
 
       await db.query(
         `UPDATE candidats
-         SET closure_status = NULL, reopened_by = $1, reopened_at = NOW(), reopen_reason = $2,
+         SET closure_status = NULL, procedure_status = 'In progress',
+             reopened_by = $1, reopened_at = NOW(), reopen_reason = $2,
              history_json = $3, version = version + 1, updated_at = NOW()
          WHERE ref = $4`,
         [actor, reason, JSON.stringify(history), ref]
