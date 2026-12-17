@@ -179,7 +179,7 @@ export async function POST(req: NextRequest) {
              initial_consular_appointment_date = COALESCE($3, initial_consular_appointment_date),
              second_consular_appointment_date = COALESCE($4, second_consular_appointment_date),
              visa_received_at = COALESCE($5, visa_received_at),
-             closure_status = COALESCE($6, closure_status),
+             closure_status = CASE WHEN $17 = 'CASE_REOPENED' THEN NULL ELSE COALESCE($6, closure_status) END,
              closing_code = COALESCE($7, closing_code),
              closing_notes = COALESCE($8, closing_notes),
              closure_note = COALESCE($8, closure_note),
