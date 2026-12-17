@@ -72,8 +72,13 @@ test('4. Top-bar Reopen (POST /api/candidats/lifecycle) clears BOTH closure_stat
 
   const lifecycleRoute = fs.readFileSync(new URL('../src/app/api/candidats/lifecycle/route.ts', import.meta.url), 'utf8');
   assert.ok(
-    lifecycleRoute.includes("closure_status = CASE WHEN $17 = 'CASE_REOPENED' THEN NULL ELSE COALESCE($6, closure_status) END"),
-    'lifecycle/route.ts must explicitly NULL closure_status on CASE_REOPENED'
+    lifecycleRoute.includes('executeLifecycleTransaction'),
+    'lifecycle/route.ts must delegate to executeLifecycleTransaction'
+  );
+  const lifecycleTx = fs.readFileSync(new URL('../src/lib/lifecycleTransaction.ts', import.meta.url), 'utf8');
+  assert.ok(
+    lifecycleTx.includes("closure_status = CASE WHEN $17 = 'CASE_REOPENED' THEN NULL ELSE COALESCE($6, closure_status) END"),
+    'lifecycleTransaction.ts must explicitly NULL closure_status on CASE_REOPENED'
   );
 
   // Simulate post-SQL DB row after reload
