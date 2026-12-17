@@ -925,24 +925,39 @@ async function createDBClient(): Promise<DBClient> {
         },
         async transaction<T>(callback: (txClient: DBClient) => Promise<T>): Promise<T> {
           const client = await pool.connect();
+          let hadStatementError = false;
           try {
             await client.query('BEGIN;');
             const txDb: DBClient = {
               engine: 'pg',
               async query<R = any>(sql: string, params?: any[]): Promise<QueryResult<R>> {
-                const res = await client.query(sql, params);
-                const rowCount =
-                  typeof res.rowCount === 'number'
-                    ? res.rowCount
-                    : (res.rows && res.rows.length > 0 ? res.rows.length : 0);
-                return { rows: res.rows as R[], rowCount };
+                try {
+                  const res = await client.query(sql, params);
+                  const rowCount =
+                    typeof res.rowCount === 'number'
+                      ? res.rowCount
+                      : (res.rows && res.rows.length > 0 ? res.rows.length : 0);
+                  return { rows: res.rows as R[], rowCount };
+                } catch (err) {
+                  hadStatementError = true;
+                  throw err;
+                }
               },
               async exec(sql: string): Promise<void> {
-                await client.query(sql);
+                try {
+                  await client.query(sql);
+                } catch (err) {
+                  hadStatementError = true;
+                  throw err;
+                }
               },
               transaction: (cb) => cb(txDb),
             };
             const result = await callback(txDb);
+            if (hadStatementError) {
+              await client.query('ROLLBACK;').catch(() => {});
+              throw new Error('TRANSACTION_ABORTED_SWALLOWED_ERROR: A query inside the transaction failed and was caught by the callback; transaction rolled back.');
+            }
             const commitRes: any = await client.query('COMMIT;');
             if (commitRes?.command === 'ROLLBACK') {
               throw new Error('TRANSACTION_ABORTED_SILENT_ROLLBACK: PostgreSQL converted COMMIT into ROLLBACK because a statement inside the transaction failed.');
@@ -1070,10 +1085,37 @@ export async function withTransaction<T>(
   if (typeof db.transaction === 'function') {
     return db.transaction(callback);
   }
+  let hadStatementError = false;
+  const guardedTx: DBClient = {
+    engine: db.engine,
+    async query<R = any>(sql: string, params?: any[]): Promise<QueryResult<R>> {
+      try {
+        return await db.query<R>(sql, params);
+      } catch (err) {
+        hadStatementError = true;
+        throw err;
+      }
+    },
+    async exec(sql: string): Promise<void> {
+      try {
+        await db.exec(sql);
+      } catch (err) {
+        hadStatementError = true;
+        throw err;
+      }
+    },
+  };
   await db.query('BEGIN;');
   try {
-    const result = await callback(db);
-    await db.query('COMMIT;');
+    const result = await callback(guardedTx);
+    if (hadStatementError) {
+      await db.query('ROLLBACK;').catch(() => {});
+      throw new Error('TRANSACTION_ABORTED_SWALLOWED_ERROR: A query inside the transaction failed and was caught by the callback; transaction rolled back.');
+    }
+    const commitRes: any = await db.query('COMMIT;');
+    if (commitRes?.command === 'ROLLBACK') {
+      throw new Error('TRANSACTION_ABORTED_SILENT_ROLLBACK: PostgreSQL converted COMMIT into ROLLBACK because a statement inside the transaction failed.');
+    }
     return result;
   } catch (err) {
     await db.query('ROLLBACK;').catch(() => {});

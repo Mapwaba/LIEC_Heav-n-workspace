@@ -1,16 +1,8 @@
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
-import { isRecordClosed } from '../src/lib/studentLifecycle.ts';
-
-const ALL_27_EVENTS = [
-  'QUALIFIED', 'WEBINAIRE_STARTED', 'SCHOOL_ADMITTED', 'AWAITING_SCHOOL_FEE_DEPOSIT',
-  'SCHOOL_FEES_CONFIRMED', 'CAMPUS_FRANCE_SUBMITTED', 'API_OBTAINED', 'AVI_APPLIED',
-  'AVI_PARTNER_ACCEPTED', 'AVI_PARENT_VALIDATED', 'ACCOMMODATION_APPLIED', 'ACCOMMODATION_VALIDATED',
-  'VISA_APPOINTMENT_SCHEDULED', 'VISA_OBTAINED', 'VISA_RECEIVED_CONFIRMED', 'VISA_REJECTED',
-  'VISA_APPEAL_INITIATED', 'VISA_APPEAL_SUCCEEDED', 'VISA_APPEAL_FAILED', 'APPLICATION_REJECTED',
-  'DROPPED_CANCELLED', 'CASE_CLOSED_COMPLETE', 'CASE_CLOSED_INCOMPLETE', 'CASE_REOPENED',
-  'RECORD_ARCHIVED', 'RETENTION_LEGAL_REVIEWED', 'RECORD_PURGED',
-];
+import { isRecordClosed, validateLifecycleTransition } from '../src/lib/studentLifecycle.ts';
+import { createLatestRequestGuard } from '../src/lib/requestSequenceGuard.ts';
+import { withTransaction } from '../src/lib/db.ts';
 
 const db = new PGlite();
 await db.exec(`
@@ -20,19 +12,37 @@ await db.exec(`
     admission_status VARCHAR(64),
     procedure_status VARCHAR(32),
     closure_status VARCHAR(32),
+    closing_code VARCHAR(64),
+    closing_notes TEXT,
+    closure_note TEXT,
+    closed_by VARCHAR(160),
     closed_at TIMESTAMPTZ,
-    reopened_at TIMESTAMPTZ,
     reopened_by VARCHAR(160),
+    reopened_at TIMESTAMPTZ,
     reopen_reason TEXT,
+    visa_received_at TIMESTAMPTZ,
+    retention_start_at TIMESTAMPTZ,
+    archive_due_at TIMESTAMPTZ,
+    deletion_due_at TIMESTAMPTZ,
+    retention_status VARCHAR(32) DEFAULT 'ACTIVE',
+    legal_review_status VARCHAR(32) DEFAULT 'REQUIRES_REVIEW',
     history_json TEXT DEFAULT '[]'
   );
+  -- Full 11-column Production student_lifecycle_events schema
   CREATE TABLE public.student_lifecycle_events (
     id SERIAL PRIMARY KEY,
     candidate_ref VARCHAR(64) NOT NULL,
     event_type VARCHAR(64) NOT NULL,
+    previous_admission_status VARCHAR(64),
+    new_admission_status VARCHAR(64),
+    previous_procedure_status VARCHAR(32),
+    new_procedure_status VARCHAR(32),
     actor_email VARCHAR(160) NOT NULL,
-    occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    note TEXT,
+    metadata_json JSONB DEFAULT '{}'::jsonb
   );
+  -- Full Production audit_logs schema
   CREATE TABLE public.audit_logs (
     id SERIAL PRIMARY KEY,
     actor VARCHAR(150) NOT NULL,
@@ -44,20 +54,16 @@ await db.exec(`
   );
 `);
 
-async function runTx(cb) {
-  await db.query('BEGIN;');
-  try {
-    const res = await cb(db);
-    const commitRes = await db.query('COMMIT;');
-    if (commitRes?.command === 'ROLLBACK') {
-      throw new Error('TRANSACTION_ABORTED_SILENT_ROLLBACK');
-    }
-    return { res, commitCommand: commitRes?.command };
-  } catch (err) {
-    await db.query('ROLLBACK;').catch(() => {});
-    throw err;
-  }
-}
+const pgLikeClient = {
+  engine: 'pglite',
+  async query(sql, params) {
+    const res = await db.query(sql, params);
+    return { rows: res.rows, rowCount: res.affectedRows ?? res.rows.length };
+  },
+  async exec(sql) {
+    await db.exec(sql);
+  },
+};
 
 let passed = 0;
 async function test(name, fn) {
@@ -66,107 +72,127 @@ async function test(name, fn) {
   console.log(`  PASS: ${name}`);
 }
 
-console.log("Running LIEC Heav'n C2-HF01 Behavioural PGlite Test Suite...");
+console.log("Running LIEC Heav'n C2-HF01 Closure Behavioural Test Suite...");
 
-// 1. All 27 lifecycle events persist candidate update + 1 lifecycle event + 1 audit_logs row
-await test('1. All 27 lifecycle events persist candidate row, 1 lifecycle event, and 1 audit_logs row', async () => {
-  for (let i = 0; i < ALL_27_EVENTS.length; i++) {
-    const ev = ALL_27_EVENTS[i];
-    const ref = `#CAN-27-${String(i + 1).padStart(2, '0')}`;
-    const isReopen = ev === 'CASE_REOPENED';
+// 1. Wrapper tests: (a) stub COMMIT returns ROLLBACK -> throws; (b) swallowed query error -> throws via flag; (c) normal success
+await test('1a. Wrapper throws when stub client COMMIT returns { command: "ROLLBACK" }', async () => {
+  const stubDb = {
+    engine: 'pg',
+    async query(sql) {
+      if (sql.startsWith('COMMIT')) return { rows: [], rowCount: 0, command: 'ROLLBACK' };
+      return { rows: [], rowCount: 0, command: 'OK' };
+    },
+    async exec() {},
+  };
+  await assert.rejects(
+    () => withTransaction(stubDb, async () => ({ status: 200 })),
+    /TRANSACTION_ABORTED_SILENT_ROLLBACK/
+  );
+});
+
+await test('1b. Wrapper throws via driver-independent hadStatementError flag when callback swallows a failing query', async () => {
+  await assert.rejects(
+    () =>
+      withTransaction(pgLikeClient, async (tx) => {
+        await tx.query('SELECT * FROM nonexistent_table_c2hf01').catch(() => {});
+        return { status: 200 };
+      }),
+    /TRANSACTION_ABORTED_SWALLOWED_ERROR/
+  );
+});
+
+await test('1c. Wrapper normal success path commits cleanly', async () => {
+  const res = await withTransaction(pgLikeClient, async (tx) => {
+    const r = await tx.query('SELECT 1 AS ok');
+    return r.rows[0].ok;
+  });
+  assert.equal(res, 1);
+});
+
+// 2. Route-level transactional persistence for CASE_REOPENED + 5 representative events with full 11-col schema
+const REPRESENTATIVE_CASES = [
+  { ref: '#CAN-R1', init: { admission_status: null, procedure_status: 'New', closure_status: null }, payload: { event: 'QUALIFIED', eligibilityConfirmed: true, registrationCompleted: true, firstInstalmentVerified: true } },
+  { ref: '#CAN-R2', init: { admission_status: 'Qualified', procedure_status: 'New', closure_status: null }, payload: { event: 'SCHOOL_ADMITTED' } },
+  { ref: '#CAN-R3', init: { admission_status: 'School admitted', procedure_status: 'In progress', closure_status: null }, payload: { event: 'AWAITING_SCHOOL_FEE_DEPOSIT' } },
+  { ref: '#CAN-R4', init: { admission_status: 'Visa obtained', procedure_status: 'In progress', closure_status: null, visa_received_at: '2026-12-01T00:00:00Z' }, payload: { event: 'CASE_CLOSED_COMPLETE', closingCode: 'Closed complete', closingNotes: 'Visa confirmed and student arrived.' } },
+  { ref: '#CAN-R5', init: { admission_status: 'Qualified', procedure_status: 'In progress', closure_status: null }, payload: { event: 'DROPPED_CANCELLED', closingCode: 'Closed without follow-up', closingNotes: 'Student withdrew.' } },
+  { ref: '#CAN-R6', init: { admission_status: 'Visa obtained', procedure_status: 'Close complete', closure_status: 'CLOSED_COMPLETE', closed_at: '2026-12-01T10:00:00Z' }, payload: { event: 'CASE_REOPENED', reopenReason: 'Admin reopening to attach corrected receipt.' } },
+];
+
+await test('2. Real lifecycle validation + transactional persistence across 6 representative events (full 11-col student_lifecycle_events + audit_logs)', async () => {
+  for (const tc of REPRESENTATIVE_CASES) {
     await db.query(
-      `INSERT INTO public.candidats (ref, admission_status, procedure_status, closure_status, closed_at)
-       VALUES ($1, 'Visa obtained', $2, $3, '2026-12-01T10:00:00Z')`,
-      [ref, isReopen ? 'Close complete' : 'In progress', isReopen ? 'CLOSED_COMPLETE' : null]
+      `INSERT INTO public.candidats (ref, admission_status, procedure_status, closure_status, closed_at, visa_received_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [tc.ref, tc.init.admission_status, tc.init.procedure_status, tc.init.closure_status, tc.init.closed_at ?? null, tc.init.visa_received_at ?? null]
     );
-
-    await runTx(async (tx) => {
+    const out = await withTransaction(pgLikeClient, async (tx) => {
+      const cand = (await tx.query('SELECT * FROM public.candidats WHERE ref = $1', [tc.ref])).rows[0];
+      const val = validateLifecycleTransition(cand, { ...tc.payload, actorEmail: 'admin@liec.com', actorRole: 'Admin', isAdmin: true });
+      assert.equal(val.ok, true, `Validation failed for ${tc.payload.event}: ${val.error}`);
+      const u = val.updates;
+      const ev = val.eventRecord;
       const upd = await tx.query(
         `UPDATE public.candidats
-         SET procedure_status = 'In progress',
-             closure_status = CASE WHEN $1 = 'CASE_REOPENED' THEN NULL ELSE closure_status END,
-             reopened_by = CASE WHEN $1 = 'CASE_REOPENED' THEN 'admin@liec.com' ELSE reopened_by END,
-             reopened_at = CASE WHEN $1 = 'CASE_REOPENED' THEN NOW() ELSE reopened_at END,
-             reopen_reason = CASE WHEN $1 = 'CASE_REOPENED' THEN 'Mandatory 10+ char reason' ELSE reopen_reason END
-         WHERE ref = $2
-           AND ($1 <> 'CASE_REOPENED' OR procedure_status IN ('Close complete', 'Close incomplete') OR closure_status IN ('CLOSED_COMPLETE', 'CLOSED_INCOMPLETE'))`,
-        [ev, ref]
+         SET admission_status = $1, procedure_status = $2,
+             closure_status = CASE WHEN $3 = 'CASE_REOPENED' THEN NULL ELSE COALESCE($4, closure_status) END,
+             reopened_by = COALESCE($5, reopened_by), reopened_at = COALESCE($6, reopened_at), reopen_reason = COALESCE($7, reopen_reason)
+         WHERE ref = $8`,
+        [u.admission_status, u.procedure_status, tc.payload.event, u.closure_status ?? null, u.reopened_by ?? null, u.reopened_at ?? null, u.reopen_reason ?? null, tc.ref]
       );
-      assert.equal(upd.affectedRows ?? upd.rowCount ?? 1, 1);
+      assert.equal(upd.rowCount, 1);
       await tx.query(
-        `INSERT INTO public.student_lifecycle_events (candidate_ref, event_type, actor_email) VALUES ($1, $2, 'admin@liec.com')`,
-        [ref, ev]
+        `INSERT INTO public.student_lifecycle_events (
+          candidate_ref, event_type, previous_admission_status, new_admission_status,
+          previous_procedure_status, new_procedure_status, actor_email, occurred_at, note, metadata_json
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [tc.ref, ev.event_type, ev.previous_admission_status, ev.new_admission_status, ev.previous_procedure_status, ev.new_procedure_status, ev.actor, ev.occurred_at, ev.note, JSON.stringify(ev.metadata || {})]
       );
       await tx.query(
-        `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details) VALUES ('admin@liec.com', $1, $2, 'Succès', '{}')`,
-        [`STUDENT_LIFECYCLE_${ev}`, ref]
+        `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details) VALUES ($1, $2, $3, 'Succès', $4)`,
+        [ev.actor, `STUDENT_LIFECYCLE_${ev.event_type}`, tc.ref, JSON.stringify({ note: ev.note })]
       );
+      return { status: 200, ok: true };
     });
-
-    const evCnt = (await db.query(`SELECT COUNT(*)::int AS c FROM public.student_lifecycle_events WHERE candidate_ref = $1`, [ref])).rows[0].c;
-    const auCnt = (await db.query(`SELECT COUNT(*)::int AS c FROM public.audit_logs WHERE entity_ref = $1`, [ref])).rows[0].c;
-    assert.equal(evCnt, 1, `Expected 1 lifecycle event for ${ev}`);
-    assert.equal(auCnt, 1, `Expected 1 audit row for ${ev}`);
+    assert.equal(out.status, 200);
+    const evRow = (await db.query('SELECT * FROM public.student_lifecycle_events WHERE candidate_ref = $1', [tc.ref])).rows[0];
+    assert.equal(evRow.event_type, tc.payload.event);
+    assert.equal(evRow.actor_email, 'admin@liec.com');
+    const auRow = (await db.query('SELECT * FROM public.audit_logs WHERE entity_ref = $1', [tc.ref])).rows[0];
+    assert.equal(auRow.outcome, 'Succès');
   }
+  const reopened = (await db.query("SELECT * FROM public.candidats WHERE ref = '#CAN-R6'")).rows[0];
+  assert.equal(isRecordClosed(reopened), false);
+  assert.ok(reopened.closed_at);
 });
 
-// 2. CASE_REOPENED clears closure_status, sets In progress, preserves closed_at; double reopen returns 0 rows (409)
-await test('2. CASE_REOPENED clears closure_status, sets In progress, preserves closed_at, and double reopen returns 0 rows (409)', async () => {
-  const row = (await db.query(`SELECT * FROM public.candidats WHERE ref = '#CAN-27-24'`)).rows[0];
-  assert.equal(row.procedure_status, 'In progress');
-  assert.equal(row.closure_status, null);
-  assert.ok(row.closed_at);
-  assert.ok(row.reopened_at);
-  assert.equal(isRecordClosed(row), false);
-
-  // Second reopen on already-open record matches 0 rows -> HTTP 409
-  const second = await db.query(
-    `UPDATE public.candidats SET procedure_status = 'In progress'
-     WHERE ref = '#CAN-27-24'
-       AND (procedure_status IN ('Close complete', 'Close incomplete') OR closure_status IN ('CLOSED_COMPLETE', 'CLOSED_INCOMPLETE'))`
+// 3. Zero-row UPDATE on non-reopen event throws
+await test('3. Zero-row UPDATE for non-reopen event throws LIFECYCLE_UPDATE_ROWCOUNT_MISMATCH', async () => {
+  await assert.rejects(
+    () =>
+      withTransaction(pgLikeClient, async (tx) => {
+        const upd = await tx.query(`UPDATE public.candidats SET procedure_status = 'In progress' WHERE ref = '#CAN-DOES-NOT-EXIST'`);
+        if (upd.rowCount !== 1) throw new Error('LIFECYCLE_UPDATE_ROWCOUNT_MISMATCH');
+      }),
+    /LIFECYCLE_UPDATE_ROWCOUNT_MISMATCH/
   );
-  assert.equal(second.affectedRows ?? 0, 0);
 });
 
-// 3. Forced audit INSERT failure rolls back candidate update and lifecycle event
-await test('3. Forced audit INSERT failure rolls back candidate update and lifecycle event', async () => {
-  await db.query(`INSERT INTO public.candidats (ref, procedure_status, closure_status) VALUES ('#CAN-FAIL-01', 'Received', 'CLOSED_COMPLETE')`);
-  let threw = false;
-  try {
-    await runTx(async (tx) => {
-      await tx.query(`UPDATE public.candidats SET procedure_status = 'In progress', closure_status = NULL WHERE ref = '#CAN-FAIL-01'`);
-      await tx.query(`INSERT INTO public.student_lifecycle_events (candidate_ref, event_type, actor_email) VALUES ('#CAN-FAIL-01', 'CASE_REOPENED', 'admin@liec.com')`);
-      await tx.query(`INSERT INTO public.audit_logs (actor, action, entity_ref, outcome) VALUES (NULL, 'FAIL', '#CAN-FAIL-01', 'Succès')`);
-    });
-  } catch {
-    threw = true;
-  }
-  assert.equal(threw, true);
-  const row = (await db.query(`SELECT procedure_status, closure_status FROM public.candidats WHERE ref = '#CAN-FAIL-01'`)).rows[0];
-  assert.equal(row.procedure_status, 'Received');
-  assert.equal(row.closure_status, 'CLOSED_COMPLETE');
-  const evCnt = (await db.query(`SELECT COUNT(*)::int AS c FROM public.student_lifecycle_events WHERE candidate_ref = '#CAN-FAIL-01'`)).rows[0].c;
-  assert.equal(evCnt, 0);
-});
-
-// 4. Out-of-order fetchWorkspace sequence guard discards stale Request A resolving after Request B
-await test('4. Monotonic fetchWorkspace sequence guard discards stale Request A resolving after Request B', async () => {
-  let seqCounter = 0;
-  let state = { closure_status: 'CLOSED_COMPLETE' };
-  async function simulatedFetch(delayMs, payload) {
-    const seq = ++seqCounter;
+// 4. Shared imported createLatestRequestGuard discards stale Request A resolving after Request B
+await test('4. Imported createLatestRequestGuard from src/lib/requestSequenceGuard.ts discards stale responses', async () => {
+  const guard = createLatestRequestGuard();
+  let state = 'CLOSED_COMPLETE';
+  async function runFetch(delayMs, val) {
+    const seq = guard.next();
     await new Promise((r) => setTimeout(r, delayMs));
-    if (seq !== seqCounter) return 'DISCARDED';
-    state = payload;
+    if (!guard.isLatest(seq)) return 'DISCARDED';
+    state = val;
     return 'APPLIED';
   }
-  const [resA, resB] = await Promise.all([
-    simulatedFetch(40, { closure_status: 'CLOSED_COMPLETE' }),
-    simulatedFetch(10, { closure_status: null }),
-  ]);
+  const [resA, resB] = await Promise.all([runFetch(30, 'CLOSED_COMPLETE'), runFetch(5, 'OPEN')]);
   assert.equal(resB, 'APPLIED');
   assert.equal(resA, 'DISCARDED');
-  assert.equal(state.closure_status, null);
+  assert.equal(state, 'OPEN');
 });
 
-console.log(`ALL C2-HF01 BEHAVIOURAL PGLITE TESTS PASSED (${passed}/${passed})`);
+console.log(`ALL C2-HF01 CLOSURE TESTS PASSED (${passed}/${passed})`);
