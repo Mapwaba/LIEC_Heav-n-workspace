@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   LayoutGrid,
@@ -381,7 +381,10 @@ export default function LiecWorkspacePage() {
     } catch {}
   }, []);
 
+  const workspaceFetchSeqRef = useRef(0);
+
   const fetchWorkspace = useCallback(async (overrideEmail?: string) => {
+    const seq = ++workspaceFetchSeqRef.current;
     try {
       const activeEmail =
         overrideEmail ||
@@ -391,9 +394,11 @@ export default function LiecWorkspacePage() {
         cache: 'no-store',
         headers: { 'x-user-email': activeEmail },
       });
+      if (seq !== workspaceFetchSeqRef.current) return;
       if (!res.ok) {
         if (res.status === 403) {
           const errData = await res.json().catch(() => null);
+          if (seq !== workspaceFetchSeqRef.current) return;
           if (errData?.requirePasswordChange) {
             router.replace('/login?status=password_change_required');
             return;
@@ -403,6 +408,7 @@ export default function LiecWorkspacePage() {
         return;
       }
       const data = await res.json();
+      if (seq !== workspaceFetchSeqRef.current) return;
       setDbEngine(data.engine || 'postgresql');
       setDemandes(data.demandes || []);
       setDemandeNotes(data.demandeNotes || []);

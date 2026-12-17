@@ -172,7 +172,7 @@ export async function POST(req: NextRequest) {
         note: ev.note,
       });
 
-      await tx.query(
+      const updateRes = await tx.query(
         `UPDATE public.candidats
          SET admission_status = $1,
              procedure_status = $2,
@@ -194,7 +194,12 @@ export async function POST(req: NextRequest) {
              retention_status = COALESCE($18, retention_status),
              legal_review_status = COALESCE($19, legal_review_status),
              history_json = $20
-         WHERE ref = $21`,
+         WHERE ref = $21
+           AND (
+             $17 <> 'CASE_REOPENED'
+             OR procedure_status IN ('Close complete', 'Close incomplete')
+             OR closure_status IN ('CLOSED_COMPLETE', 'CLOSED_INCOMPLETE')
+           )`,
         [
           u.admission_status,
           u.procedure_status,
@@ -220,6 +225,20 @@ export async function POST(req: NextRequest) {
         ]
       );
 
+      if ((updateRes.rowCount ?? 0) !== 1) {
+        if (event === 'CASE_REOPENED') {
+          return {
+            status: 409,
+            body: {
+              ok: false,
+              code: 'RECORD_NOT_CLOSED',
+              error: `Candidate ${ref} is already open or was modified concurrently.`,
+            },
+          };
+        }
+        throw new Error(`LIFECYCLE_UPDATE_ROWCOUNT_MISMATCH: Expected 1 row updated for ${ref}, got ${updateRes.rowCount ?? 0}.`);
+      }
+
       await tx.query(
         `INSERT INTO public.student_lifecycle_events (
           candidate_ref, event_type,
@@ -241,9 +260,10 @@ export async function POST(req: NextRequest) {
         ]
       );
 
+      // Mandatory transactional audit log (no .catch() — failure aborts & rolls back transaction)
       await tx.query(
-        `INSERT INTO public.audit_logs (user_email, action, target_ref, details, created_at)
-         VALUES ($1, $2, $3, $4, NOW())`,
+        `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
+         VALUES ($1, $2, $3, 'Succès', $4)`,
         [
           ev.actor,
           `STUDENT_LIFECYCLE_${ev.event_type}`,
@@ -256,8 +276,9 @@ export async function POST(req: NextRequest) {
             note: ev.note,
           }),
         ]
-      ).catch(() => {});
+      );
 
+      const persistedClosureStatus = event === 'CASE_REOPENED' ? null : (u.closure_status ?? null);
       return {
         status: 200,
         body: {
@@ -265,7 +286,11 @@ export async function POST(req: NextRequest) {
           ref,
           admission_status: u.admission_status,
           procedure_status: u.procedure_status,
-          is_closed: isRecordClosed(u),
+          closure_status: persistedClosureStatus,
+          is_closed: isRecordClosed({
+            procedure_status: u.procedure_status,
+            closure_status: persistedClosureStatus,
+          }),
           event: ev,
         },
       };

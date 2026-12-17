@@ -943,7 +943,10 @@ async function createDBClient(): Promise<DBClient> {
               transaction: (cb) => cb(txDb),
             };
             const result = await callback(txDb);
-            await client.query('COMMIT;');
+            const commitRes: any = await client.query('COMMIT;');
+            if (commitRes?.command === 'ROLLBACK') {
+              throw new Error('TRANSACTION_ABORTED_SILENT_ROLLBACK: PostgreSQL converted COMMIT into ROLLBACK because a statement inside the transaction failed.');
+            }
             return result;
           } catch (err) {
             await client.query('ROLLBACK;').catch(() => {});
