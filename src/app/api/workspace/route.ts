@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isExcludedFromActiveCandidates } from '@/lib/prospectPromotionGuard';
+import { computeModuleCounters } from '@/lib/moduleCounters';
 import { getDb } from '@/lib/db';
 import {
   authenticateServerRequest,
@@ -154,11 +155,19 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const moduleCounters = computeModuleCounters({
+      demandes: filteredDemandes,
+      prospects: filteredProspects,
+      candidats: filteredCandidats,
+      accommodationRequests: filteredAccommodation,
+    });
+
     return NextResponse.json({
       engine: db.engine,
       currentUser: user,
       rbacProfile: profile,
       technicalRoles: user.technical_roles,
+      moduleCounters,
       demandes: filteredDemandes,
       demandeNotes: notesRes.rows,
       prospects: filteredProspects,
