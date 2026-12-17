@@ -203,9 +203,12 @@ export async function executeLifecycleTransaction(
   }
 
   // Idempotent class: target already reached -> no-op, nothing written.
+  // Never short-circuit while reopened_for_correction is active so partial-reopening
+  // consistently rejects unrelated lifecycle events with 409 REOPENED_FOR_CORRECTION_ONLY.
   if (
     idempotentEvents.includes(event) &&
     !isRecordClosed(cand) &&
+    !cand.reopened_for_correction &&
     deps.isIdempotentTargetReached &&
     deps.isIdempotentTargetReached(cand, event)
   ) {

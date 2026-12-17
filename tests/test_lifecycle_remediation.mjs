@@ -672,4 +672,34 @@ await test('P02 Finance Officer and close/reopen adapters keep existing API rest
   assert.ok(ret.includes('canManageDocumentRetention(user)'));
 });
 
+await test('P03 Partially reopened record rejects already-reached idempotent event with 409 (not 200 no_op)', async () => {
+  await seed('#REOP-IDEM', {
+    admission_status: 'School admitted',
+    procedure_status: 'In progress',
+    reopened_for_correction: true,
+  });
+  const r = await run('#REOP-IDEM', 'SCHOOL_ADMITTED', {}, ADMIN);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'REOPENED_FOR_CORRECTION_ONLY');
+});
+
+await test('P04 Role-based StudentLifecyclePanel restricts Finance Officer, Secretary, Admin, and partial reopening', async () => {
+  const panel = fs.readFileSync(new URL('../src/components/StudentLifecyclePanel.tsx', import.meta.url), 'utf8');
+  assert.ok(panel.includes("if (params.role === 'avi') return [];"), 'Finance Officer receives no lifecycle transitions');
+  assert.ok(panel.includes('if (opt.adminOnly && !params.isAdmin) return false;'), 'Secretary excludes Admin-only events');
+  assert.ok(panel.includes('if (params.reopenedForCorrection && !opt.isClosure) return false;'), 'Partial reopening allows only closure events');
+  assert.ok(panel.includes("'Idempotency-Key': idempotencyKey"), 'Panel sends Idempotency-Key on every transition');
+  assert.ok(!panel.includes('firstInstalmentVerified'), 'No client-side firstInstalmentVerified bypass checkbox');
+  assert.ok(!panel.includes('2m retention'), 'Outdated 2m retention label removed');
+  assert.ok(!panel.includes('RECORD_ARCHIVED'), 'Removed RECORD_ARCHIVED is not exposed');
+  assert.ok(!panel.includes("'QUALIFIED'"), 'System-driven QUALIFIED is not exposed in panel');
+});
+
+await test('P05 CandidatsScreen mounts StudentLifecyclePanel inside Section A with role and reopenedForCorrection props', async () => {
+  const screen = fs.readFileSync(new URL('../src/components/CandidatsScreen.tsx', import.meta.url), 'utf8');
+  assert.ok(screen.includes("import StudentLifecyclePanel from '@/components/StudentLifecyclePanel';"));
+  assert.ok(screen.includes('<StudentLifecyclePanel'));
+  assert.ok(screen.includes('reopenedForCorrection={Boolean(selectedCandidat?.reopened_for_correction)}'));
+});
+
 console.log(`ALL LIFECYCLE REMEDIATION TESTS PASSED (${passed}/${passed})`);

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ESMES_BACHELOR_PROGRAMS, ESMES_MASTER_PROGRAMS } from '@/lib/partnerSchools';
 import { usePersistentUrlParam } from '@/lib/urlFilterState';
 import RecordPresenceAvatars, { type RecordViewerItem } from '@/components/RecordPresenceAvatars';
+import StudentLifecyclePanel from '@/components/StudentLifecyclePanel';
 import { ADMISSION_STATUSES, PROCEDURE_STATUSES, isRecordClosed } from '@/lib/studentLifecycle';
 import {
   Users,
@@ -1531,6 +1532,17 @@ export default function CandidatsScreen({
                         </div>
                       </div>
                     </div>
+                    <StudentLifecyclePanel
+                      candidateRef={selectedCandidat.ref}
+                      role={currentRole}
+                      isAdmin={isAdmin}
+                      isClosed={isRecordClosed(selectedCandidat)}
+                      reopenedForCorrection={Boolean(selectedCandidat?.reopened_for_correction)}
+                      isEn={isEn}
+                      onLifecycleUpdated={async () => {
+                        await onRefresh?.();
+                      }}
+                    />
                   </div>
                 </div>
 
