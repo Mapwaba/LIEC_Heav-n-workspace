@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import {
+  ADMIN_CLOSING_CODES,
   CLOSING_CODES,
   LifecycleEventType,
 } from '../lib/studentLifecycle';
@@ -41,6 +42,7 @@ export const LIFECYCLE_PANEL_EVENTS: readonly LifecyclePanelEventOption[] = [
   { value: 'VISA_APPEAL_FAILED', label: 'Record Failed Appeal → Close incomplete', group: 'Closure', isClosure: true },
   { value: 'CASE_CLOSED_COMPLETE', label: 'Close complete (Post visa receipt)', group: 'Closure', isClosure: true },
   { value: 'CASE_CLOSED_INCOMPLETE', label: 'Close incomplete (Advisor closure)', group: 'Closure', isClosure: true },
+  { value: 'CASE_CLOSED_ADMINISTRATIVE', label: 'Administrative closure (Admin only)', group: 'Closure', adminOnly: true, isClosure: true },
   { value: 'APPLICATION_REJECTED', label: 'Record Application rejected (Close incomplete)', group: 'Closure', isClosure: true },
   { value: 'DROPPED_CANCELLED', label: 'Record Dropped / cancelled (Close incomplete)', group: 'Closure', isClosure: true },
 ];
@@ -146,7 +148,10 @@ export default function StudentLifecyclePanel({
           parentCapacityVerified,
           consularAppointmentDate,
           visaReceivedConfirmed,
-          closingCode,
+          closingCode:
+            eventToSend === 'CASE_CLOSED_ADMINISTRATIVE' && !(ADMIN_CLOSING_CODES as readonly string[]).includes(closingCode)
+              ? ADMIN_CLOSING_CODES[0]
+              : closingCode,
           closingNotes,
           reopenReason,
         }),
@@ -345,30 +350,40 @@ export default function StudentLifecyclePanel({
 
                 {(selectedEvent === 'CASE_CLOSED_COMPLETE' ||
                   selectedEvent === 'CASE_CLOSED_INCOMPLETE' ||
+                  selectedEvent === 'CASE_CLOSED_ADMINISTRATIVE' ||
                   selectedEvent === 'APPLICATION_REJECTED' ||
                   selectedEvent === 'DROPPED_CANCELLED' ||
                   selectedEvent === 'VISA_APPEAL_FAILED') && (
                   <div className="space-y-2">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Closing Code</label>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        {selectedEvent === 'CASE_CLOSED_ADMINISTRATIVE' ? 'Administrative Closing Code' : 'Closing Code'}
+                      </label>
                       <select
-                        value={closingCode}
+                        value={
+                          selectedEvent === 'CASE_CLOSED_ADMINISTRATIVE'
+                            ? ((ADMIN_CLOSING_CODES as readonly string[]).includes(closingCode) ? closingCode : ADMIN_CLOSING_CODES[0])
+                            : closingCode
+                        }
                         onChange={(e) => setClosingCode(e.target.value)}
                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       >
-                        {CLOSING_CODES.map((c) => (
+                        {(selectedEvent === 'CASE_CLOSED_ADMINISTRATIVE' ? ADMIN_CLOSING_CODES : CLOSING_CODES).map((c) => (
                           <option key={c} value={c}>{c}</option>
                         ))}
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Closing Notes (mandatory)</label>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        {selectedEvent === 'CASE_CLOSED_ADMINISTRATIVE' ? 'Administrative Closure Notes (min 10 chars)' : 'Closing Notes (mandatory)'}
+                      </label>
                       <textarea
                         value={closingNotes}
                         onChange={(e) => setClosingNotes(e.target.value)}
                         required
+                        minLength={selectedEvent === 'CASE_CLOSED_ADMINISTRATIVE' ? 10 : undefined}
                         rows={2}
-                        placeholder="Mandatory closure notes..."
+                        placeholder={selectedEvent === 'CASE_CLOSED_ADMINISTRATIVE' ? 'Documented administrative closure reason (min 10 chars)...' : 'Mandatory closure notes...'}
                         className="w-full rounded-lg border border-slate-300 p-2 text-xs"
                       />
                     </div>

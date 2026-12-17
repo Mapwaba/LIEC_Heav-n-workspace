@@ -31,6 +31,7 @@ await db.exec(`
     legal_review_status VARCHAR(32) DEFAULT 'REQUIRES_REVIEW',
     qualified_at TIMESTAMPTZ,
     -- Synthetic fixture: database-authoritative prerequisites satisfied for QUALIFIED (Q9)
+    eligibility_confirmed BOOLEAN NOT NULL DEFAULT TRUE,
     registration_completed BOOLEAN NOT NULL DEFAULT TRUE,
     first_instalment_paid BOOLEAN NOT NULL DEFAULT TRUE,
     history_json TEXT DEFAULT '[]'

@@ -1132,6 +1132,8 @@ export default function CandidatsScreen({
                     <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[11px] border border-amber-200">
                       {selectedCandidat.closure_status === 'CLOSED_COMPLETE'
                         ? isEn ? 'Closed Complete' : 'Clôturé Complet'
+                        : selectedCandidat.closure_status === 'CLOSED_ADMINISTRATIVE'
+                        ? isEn ? 'Closed Administrative' : 'Clôturé Administratif'
                         : isEn ? 'Closed Incomplete' : 'Clôturé Incomplet'}
                     </span>
                   )}

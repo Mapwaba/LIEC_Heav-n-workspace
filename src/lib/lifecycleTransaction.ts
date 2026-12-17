@@ -226,6 +226,25 @@ export async function executeLifecycleTransaction(
     };
   }
 
+  // Q9: For QUALIFIED, resolve trusted server-side eligibility from linked prospect (if any).
+  if (event === 'QUALIFIED' && cand.prospect_eligibility_status === undefined) {
+    const hasProspects = await tx.query<{ exists: boolean }>(
+      `SELECT to_regclass('public.prospects') IS NOT NULL AS exists`
+    );
+    if (hasProspects.rows[0]?.exists) {
+      const pRes = await tx.query<{ eligibility_status: string | null }>(
+        `SELECT eligibility_status FROM public.prospects
+         WHERE ($1::int IS NOT NULL AND id = $1::int)
+            OR converted_candidate_ref = $2
+         ORDER BY id DESC LIMIT 1`,
+        [cand.prospect_id ?? null, ref]
+      );
+      if (pRes.rows.length > 0) {
+        cand.prospect_eligibility_status = pRes.rows[0].eligibility_status ?? null;
+      }
+    }
+  }
+
   const validation = validateLifecycleTransition(cand, {
     event,
     actorEmail,
@@ -296,7 +315,7 @@ export async function executeLifecycleTransaction(
        AND (
          $17 <> 'CASE_REOPENED'
          OR procedure_status IN ('Close complete', 'Close incomplete')
-         OR closure_status IN ('CLOSED_COMPLETE', 'CLOSED_INCOMPLETE')
+         OR closure_status IN ('CLOSED_COMPLETE', 'CLOSED_INCOMPLETE', 'CLOSED_ADMINISTRATIVE')
        )`,
     [
       u.admission_status,

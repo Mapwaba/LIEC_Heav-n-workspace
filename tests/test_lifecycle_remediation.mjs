@@ -27,6 +27,8 @@ import {
   startDeletionOperation,
   processDeletionOperation,
 } from '../src/lib/retentionDeletion.ts';
+import { computeClosureCounts } from '../src/lib/programmeReportHelpers.ts';
+import { isActionableCandidat } from '../src/lib/moduleCounters.ts';
 
 const DEPS = {
   validateLifecycleTransition,
@@ -377,16 +379,28 @@ await test('W02 WEBINAIRE_STARTED succeeds when first_instalment_paid = TRUE and
   assert.equal(r.body.admission_status, 'Webinaire in progress');
 });
 
-await test('W03 QUALIFIED reads registration_completed / first_instalment_paid from the database (Q9)', async () => {
+await test('W03 QUALIFIED reads eligibility, registration_completed, and first_instalment_paid from the database (Q9)', async () => {
+  await pg.exec(`
+    CREATE TABLE IF NOT EXISTS public.prospects (
+      id SERIAL PRIMARY KEY,
+      converted_candidate_ref VARCHAR(64),
+      eligibility_status VARCHAR(64)
+    );
+  `);
   await seed('#QUA-01', { procedure_status: 'New', registration_completed: false, first_instalment_paid: true });
+  await pg.query(`INSERT INTO public.prospects (converted_candidate_ref, eligibility_status) VALUES ('#QUA-01', 'Pending')`);
+  // Client flags alone cannot bypass server-side eligibility or registration checks
   const forged = await run('#QUA-01', 'QUALIFIED', { eligibilityConfirmed: true, registrationCompleted: true, firstInstalmentVerified: true });
   assert.equal(forged.status, 400);
-  assert.deepEqual(forged.body.missing, ['registration_completed']);
+  assert.deepEqual(forged.body.missing, ['eligibility_confirmed', 'registration_completed']);
+
+  await pg.query(`UPDATE public.prospects SET eligibility_status = 'Eligible' WHERE converted_candidate_ref = '#QUA-01'`);
   await pg.query(`UPDATE candidats SET registration_completed = TRUE WHERE ref = '#QUA-01'`);
-  const ok = await run('#QUA-01', 'QUALIFIED', { eligibilityConfirmed: true });
+  // Succeeds with zero client flags because all 3 gates are verified in DB
+  const ok = await run('#QUA-01', 'QUALIFIED', {});
   assert.equal(ok.status, 200);
   assert.ok((await cand('#QUA-01')).qualified_at);
-  const replay = await run('#QUA-01', 'QUALIFIED', { eligibilityConfirmed: true });
+  const replay = await run('#QUA-01', 'QUALIFIED', {});
   assert.equal(replay.body.no_op, true);
 });
 
@@ -676,11 +690,11 @@ await test('P03 Partially reopened record rejects already-reached idempotent eve
   await seed('#REOP-IDEM', {
     admission_status: 'School admitted',
     procedure_status: 'In progress',
-    reopened_for_correction: true,
   });
+  await pg.query(`UPDATE candidats SET reopened_for_correction = TRUE WHERE ref = '#REOP-IDEM'`);
   const r = await run('#REOP-IDEM', 'SCHOOL_ADMITTED', {}, ADMIN);
   assert.equal(r.status, 409);
-  assert.equal(r.body.code, 'REOPENED_FOR_CORRECTION_ONLY');
+  assert.equal(r.body.code, 'REOPENED_FOR_CORRECTION');
 });
 
 await test('P04 Role-based StudentLifecyclePanel restricts Finance Officer, Secretary, Admin, and partial reopening', async () => {
@@ -700,6 +714,115 @@ await test('P05 CandidatsScreen mounts StudentLifecyclePanel inside Section A wi
   assert.ok(screen.includes("import StudentLifecyclePanel from '@/components/StudentLifecyclePanel';"));
   assert.ok(screen.includes('<StudentLifecyclePanel'));
   assert.ok(screen.includes('reopenedForCorrection={Boolean(selectedCandidat?.reopened_for_correction)}'));
+});
+
+// ======================== Q1 OPTION B: ADMINISTRATIVE CLOSURE ==============
+await test('AC01 CASE_CLOSED_ADMINISTRATIVE enforces Admin-only, controlled closing code, and 10-char notes', async () => {
+  await seed('#ADM-01', { admission_status: 'School admitted', procedure_status: 'In progress' });
+  const sec = await run('#ADM-01', 'CASE_CLOSED_ADMINISTRATIVE', {
+    closingCode: 'ADMIN_COMPLIANCE_CLOSURE',
+    closingNotes: 'Valid compliance reason for closure',
+  }, SECRETARY);
+  assert.equal(sec.status, 403);
+
+  const badCode = await run('#ADM-01', 'CASE_CLOSED_ADMINISTRATIVE', {
+    closingCode: 'Closed by advisor',
+    closingNotes: 'Valid compliance reason for closure',
+  }, ADMIN);
+  assert.equal(badCode.status, 400);
+  assert.equal(badCode.body.code, 'ADMIN_CLOSING_CODE_REQUIRED');
+
+  const shortNote = await run('#ADM-01', 'CASE_CLOSED_ADMINISTRATIVE', {
+    closingCode: 'DUPLICATE_RECORD',
+    closingNotes: 'too short',
+  }, ADMIN);
+  assert.equal(shortNote.status, 400);
+  assert.equal(shortNote.body.code, 'CLOSING_NOTES_REQUIRED');
+});
+
+await test('AC02 CASE_CLOSED_ADMINISTRATIVE sets CLOSED_ADMINISTRATIVE, Close incomplete, preserves admission_status, allocates episode 1', async () => {
+  const ok = await run('#ADM-01', 'CASE_CLOSED_ADMINISTRATIVE', {
+    closingCode: 'DUPLICATE_RECORD',
+    closingNotes: 'Duplicate student file consolidated under primary reference.',
+  }, ADMIN, 'adm-close-key-0001');
+  assert.equal(ok.status, 200);
+  const c = await cand('#ADM-01');
+  assert.equal(c.closure_status, 'CLOSED_ADMINISTRATIVE');
+  assert.equal(c.procedure_status, 'Close incomplete');
+  assert.equal(c.admission_status, 'School admitted');
+  assert.equal(c.closing_code, 'DUPLICATE_RECORD');
+  assert.equal(isRecordClosed(c), true);
+  const ev = await events('#ADM-01');
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].event_type, 'CASE_CLOSED_ADMINISTRATIVE');
+  assert.equal(ev[0].episode_no, 1);
+});
+
+await test('AC03 CASE_CLOSED_ADMINISTRATIVE idempotency replay and terminal-state protection', async () => {
+  const replay = await run('#ADM-01', 'CASE_CLOSED_ADMINISTRATIVE', {
+    closingCode: 'DUPLICATE_RECORD',
+    closingNotes: 'Duplicate student file consolidated under primary reference.',
+  }, ADMIN, 'adm-close-key-0001');
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.replayed, true);
+  assert.equal((await events('#ADM-01')).length, 1);
+
+  const dup = await run('#ADM-01', 'CASE_CLOSED_ADMINISTRATIVE', {
+    closingCode: 'WITHDRAWN_BY_ADMIN',
+    closingNotes: 'Second closure attempt on already-closed record.',
+  }, ADMIN, 'adm-close-key-0002');
+  assert.equal(dup.status, 409);
+  assert.equal(dup.body.code, 'RECORD_CLOSED');
+});
+
+await test('AC04 Partial reopening works on CLOSED_ADMINISTRATIVE and re-closure increments episode to 2', async () => {
+  const reop = await run('#ADM-01', 'CASE_REOPENED', {
+    reopenReason: 'Admin correction needed on duplicate merge reference.',
+  }, ADMIN);
+  assert.equal(reop.status, 200);
+  const c1 = await cand('#ADM-01');
+  assert.equal(c1.closure_status, null);
+  assert.equal(c1.procedure_status, 'In progress');
+  assert.equal(c1.reopened_for_correction, true);
+  assert.equal(isRecordClosed(c1), false);
+
+  const blocked = await run('#ADM-01', 'CAMPUS_FRANCE_SUBMITTED', {}, ADMIN);
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.code, 'REOPENED_FOR_CORRECTION');
+
+  const close2 = await run('#ADM-01', 'CASE_CLOSED_ADMINISTRATIVE', {
+    closingCode: 'ADMIN_COMPLIANCE_CLOSURE',
+    closingNotes: 'Re-closed administratively after reference correction.',
+  }, ADMIN);
+  assert.equal(close2.status, 200);
+  const c2 = await cand('#ADM-01');
+  assert.equal(c2.closure_status, 'CLOSED_ADMINISTRATIVE');
+  assert.equal(c2.reopened_for_correction, false);
+  const ev2 = await events('#ADM-01');
+  assert.equal(ev2[ev2.length - 1].episode_no, 2);
+});
+
+await test('AC05 Reporting and module counters recognise CLOSED_ADMINISTRATIVE as closed (excluded from active)', async () => {
+  const counts = computeClosureCounts(
+    [
+      { closure_status: null, closed_at: null },
+      { closure_status: 'CLOSED_COMPLETE', closed_at: '2026-05-01T00:00:00Z' },
+      { closure_status: 'CLOSED_INCOMPLETE', closed_at: '2026-05-01T00:00:00Z' },
+      { closure_status: 'CLOSED_ADMINISTRATIVE', closed_at: '2026-05-01T00:00:00Z' },
+    ],
+    'live',
+    null
+  );
+  assert.deepEqual(counts, {
+    active_students_count: 1,
+    closed_complete_count: 1,
+    closed_incomplete_count: 1,
+    closed_administrative_count: 1,
+  });
+  assert.equal(
+    isActionableCandidat({ procedure_status: 'New', closure_status: 'CLOSED_ADMINISTRATIVE' }),
+    false
+  );
 });
 
 console.log(`ALL LIFECYCLE REMEDIATION TESTS PASSED (${passed}/${passed})`);

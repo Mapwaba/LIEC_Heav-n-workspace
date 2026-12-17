@@ -38,22 +38,23 @@ test('Exact 17 Admission Statuses (incl. Awaiting school-fee deposit), 6 Procedu
 
 // 2. Qualification prerequisites (Q9: registration & first instalment are read from the database record)
 test('Qualification blocks if any of the 3 mandatory conditions is missing, succeeds when all 3 met', () => {
-  const dbReady = { registration_completed: true, first_instalment_paid: true };
-  const fail1 = validateLifecycleTransition(dbReady, {
+  const dbReady = { prospect_eligibility_status: 'Eligible', registration_completed: true, first_instalment_paid: true };
+  const fail1 = validateLifecycleTransition({ registration_completed: true, first_instalment_paid: true }, {
     event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
-    eligibilityConfirmed: false,
+    eligibilityConfirmed: true,
   });
   assert.equal(fail1.ok, false);
+  assert.deepEqual(fail1.missing, ['eligibility_confirmed']);
 
   // Forged client flags cannot replace missing database values
-  const fail2 = validateLifecycleTransition({ registration_completed: false, first_instalment_paid: true }, {
+  const fail2 = validateLifecycleTransition({ prospect_eligibility_status: 'Eligible', registration_completed: false, first_instalment_paid: true }, {
     event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
     eligibilityConfirmed: true, registrationCompleted: true, firstInstalmentVerified: true,
   });
   assert.equal(fail2.ok, false);
   assert.deepEqual(fail2.missing, ['registration_completed']);
 
-  const fail3 = validateLifecycleTransition({ registration_completed: true, first_instalment_paid: false }, {
+  const fail3 = validateLifecycleTransition({ prospect_eligibility_status: 'Eligible', registration_completed: true, first_instalment_paid: false }, {
     event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
     eligibilityConfirmed: true, registrationCompleted: true, firstInstalmentVerified: true,
   });
@@ -62,7 +63,6 @@ test('Qualification blocks if any of the 3 mandatory conditions is missing, succ
 
   const ok = validateLifecycleTransition(dbReady, {
     event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
-    eligibilityConfirmed: true,
   });
   assert.equal(ok.ok, true);
   assert.equal(ok.nextAdmissionStatus, 'Qualified');

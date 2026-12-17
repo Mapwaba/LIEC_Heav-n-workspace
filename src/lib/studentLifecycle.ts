@@ -98,6 +98,7 @@ export type LifecycleEventType =
   | 'DROPPED_CANCELLED'
   | 'CASE_CLOSED_COMPLETE'
   | 'CASE_CLOSED_INCOMPLETE'
+  | 'CASE_CLOSED_ADMINISTRATIVE'
   | 'CASE_REOPENED'
   // Recorded by /api/retention only (D4). RECORD_ARCHIVED removed (Q2).
   | 'RETENTION_LEGAL_REVIEWED'
@@ -124,14 +125,26 @@ export interface CandidateLifecycleRecord {
   qualified_at?: string | null;
   registration_completed?: boolean | null;
   first_instalment_paid?: boolean | null;
+  eligibility_confirmed?: boolean | null;
+  prospect_eligibility_status?: string | null;
   // Partial reopening restriction (D1)
   reopened_for_correction?: boolean | null;
 }
+
+/** Controlled administrative closing codes for CASE_CLOSED_ADMINISTRATIVE (Q1 Option B). */
+export const ADMIN_CLOSING_CODES = [
+  'ADMIN_COMPLIANCE_CLOSURE',
+  'DUPLICATE_RECORD',
+  'WITHDRAWN_BY_ADMIN',
+] as const;
+
+export type AdminClosingCode = (typeof ADMIN_CLOSING_CODES)[number];
 
 /** Closure events: each starts a new closure episode (D1). */
 export const CLOSURE_EVENTS: readonly LifecycleEventType[] = [
   'CASE_CLOSED_COMPLETE',
   'CASE_CLOSED_INCOMPLETE',
+  'CASE_CLOSED_ADMINISTRATIVE',
   'APPLICATION_REJECTED',
   'DROPPED_CANCELLED',
   'VISA_APPEAL_FAILED',
@@ -153,6 +166,7 @@ export const REPEATABLE_EVENTS: readonly LifecycleEventType[] = [
 export const TERMINAL_EVENTS: readonly LifecycleEventType[] = [
   'CASE_CLOSED_COMPLETE',
   'CASE_CLOSED_INCOMPLETE',
+  'CASE_CLOSED_ADMINISTRATIVE',
   'APPLICATION_REJECTED',
   'DROPPED_CANCELLED',
   'VISA_APPEAL_FAILED',
@@ -235,7 +249,8 @@ export function isRecordClosed(record: CandidateLifecycleRecord): boolean {
     record.procedure_status === 'Close complete' ||
     record.procedure_status === 'Close incomplete' ||
     record.closure_status === 'CLOSED_COMPLETE' ||
-    record.closure_status === 'CLOSED_INCOMPLETE'
+    record.closure_status === 'CLOSED_INCOMPLETE' ||
+    record.closure_status === 'CLOSED_ADMINISTRATIVE'
   );
 }
 
@@ -482,10 +497,14 @@ export function validateLifecycleTransition(
 
   switch (payload.event) {
     case 'QUALIFIED': {
-      // Q9: registration and first instalment are read from the database record, never from client flags.
-      // Eligibility has no authoritative candidats column, so it remains an explicit attestation (see report).
+      // Q9: all three qualification gates are verified server-side from database state,
+      // never from client-supplied booleans. Eligibility is read from linked prospect's
+      // eligibility_status ('Eligible') or candidats.eligibility_confirmed.
+      const eligibilityServerConfirmed =
+        current.eligibility_confirmed === true ||
+        String(current.prospect_eligibility_status || '').trim().toLowerCase() === 'eligible';
       const missing: string[] = [];
-      if (!payload.eligibilityConfirmed) missing.push('eligibility_confirmed');
+      if (!eligibilityServerConfirmed) missing.push('eligibility_confirmed');
       if (current.registration_completed !== true) missing.push('registration_completed');
       if (current.first_instalment_paid !== true) missing.push('first_instalment_paid');
       if (missing.length > 0) {
@@ -782,6 +801,50 @@ export function validateLifecycleTransition(
           reopened_for_correction: false,
         },
         { closure_status: 'CLOSED_INCOMPLETE', closing_code: closingCode }
+      );
+    }
+
+    case 'CASE_CLOSED_ADMINISTRATIVE': {
+      if (!payload.isAdmin) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Forbidden: Only authorised Admin users may execute an administrative closure.',
+        };
+      }
+      const adminCode = (payload.closingCode || '').trim();
+      if (!(ADMIN_CLOSING_CODES as readonly string[]).includes(adminCode)) {
+        return {
+          ok: false,
+          code: 'ADMIN_CLOSING_CODE_REQUIRED',
+          error: `A controlled administrative closing code is required (${ADMIN_CLOSING_CODES.join(', ')}).`,
+        };
+      }
+      const adminNotes = (payload.closingNotes || payload.note || '').trim();
+      if (adminNotes.length < 10) {
+        return {
+          ok: false,
+          code: 'CLOSING_NOTES_REQUIRED',
+          error: 'Explanatory administrative closure notes (minimum 10 characters) are required.',
+        };
+      }
+      return buildSuccess(
+        prevAdm as AdmissionStatus,
+        'Close incomplete',
+        {
+          closure_status: 'CLOSED_ADMINISTRATIVE',
+          closing_code: adminCode,
+          closing_notes: adminNotes.slice(0, 5000),
+          closure_note: adminNotes.slice(0, 5000),
+          closed_by: payload.actorEmail,
+          closed_at: nowIso,
+          reopened_for_correction: false,
+        },
+        {
+          closure_status: 'CLOSED_ADMINISTRATIVE',
+          closing_code: adminCode,
+          administrative_closure: true,
+        }
       );
     }
 
