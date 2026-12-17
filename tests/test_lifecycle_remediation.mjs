@@ -825,4 +825,64 @@ await test('AC05 Reporting and module counters recognise CLOSED_ADMINISTRATIVE a
   );
 });
 
+// ======================== Q9: AMBIGUOUS PROSPECT MATCH SAFEGUARD ===========
+await test('Q9-01 Zero matching prospects: qualification rejected fail-closed (even with client flag)', async () => {
+  await pg.exec(`ALTER TABLE public.candidats ADD COLUMN IF NOT EXISTS prospect_id INTEGER;`);
+  await seed('#Q9-ZERO', { procedure_status: 'New', registration_completed: true, first_instalment_paid: true });
+  const r = await run('#Q9-ZERO', 'QUALIFIED', { eligibilityConfirmed: true });
+  assert.equal(r.status, 400);
+  assert.deepEqual(r.body.missing, ['eligibility_confirmed']);
+  assert.equal((await events('#Q9-ZERO')).length, 0);
+});
+
+await test('Q9-02 One eligible matching prospect: qualification succeeds without client flags', async () => {
+  await seed('#Q9-ONE-ELIG', { procedure_status: 'New', registration_completed: true, first_instalment_paid: true });
+  await pg.query(`INSERT INTO public.prospects (converted_candidate_ref, eligibility_status) VALUES ('#Q9-ONE-ELIG', 'Eligible')`);
+  const r = await run('#Q9-ONE-ELIG', 'QUALIFIED', {});
+  assert.equal(r.status, 200);
+  assert.ok((await cand('#Q9-ONE-ELIG')).qualified_at);
+});
+
+await test('Q9-03 One ineligible matching prospect: qualification rejected (client flag cannot bypass)', async () => {
+  await seed('#Q9-ONE-INELIG', { procedure_status: 'New', registration_completed: true, first_instalment_paid: true });
+  await pg.query(`INSERT INTO public.prospects (converted_candidate_ref, eligibility_status) VALUES ('#Q9-ONE-INELIG', 'Not Eligible')`);
+  const r = await run('#Q9-ONE-INELIG', 'QUALIFIED', { eligibilityConfirmed: true });
+  assert.equal(r.status, 400);
+  assert.deepEqual(r.body.missing, ['eligibility_confirmed']);
+  assert.equal((await events('#Q9-ONE-INELIG')).length, 0);
+});
+
+await test('Q9-04 Two matching prospects, both eligible: rejected with 409 AMBIGUOUS_PROSPECT_LINK and zero rows written', async () => {
+  await seed('#Q9-TWO-ELIG', { procedure_status: 'New', registration_completed: true, first_instalment_paid: true });
+  await pg.query(`INSERT INTO public.prospects (converted_candidate_ref, eligibility_status) VALUES ('#Q9-TWO-ELIG', 'Eligible'), ('#Q9-TWO-ELIG', 'Eligible')`);
+  const auditBefore = Number((await pg.query(`SELECT COUNT(*)::int AS n FROM audit_logs WHERE entity_ref = '#Q9-TWO-ELIG'`)).rows[0].n);
+  const r = await run('#Q9-TWO-ELIG', 'QUALIFIED', { eligibilityConfirmed: true });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'AMBIGUOUS_PROSPECT_LINK');
+  assert.equal(r.body.matching_prospect_ids.length, 2);
+  assert.equal((await cand('#Q9-TWO-ELIG')).qualified_at, null);
+  assert.equal((await events('#Q9-TWO-ELIG')).length, 0);
+  const auditAfter = Number((await pg.query(`SELECT COUNT(*)::int AS n FROM audit_logs WHERE entity_ref = '#Q9-TWO-ELIG'`)).rows[0].n);
+  assert.equal(auditAfter, auditBefore);
+});
+
+await test('Q9-05 Two matching prospects with conflicting eligibility: rejected with 409 AMBIGUOUS_PROSPECT_LINK', async () => {
+  await seed('#Q9-TWO-CONF', { procedure_status: 'New', registration_completed: true, first_instalment_paid: true });
+  await pg.query(`INSERT INTO public.prospects (converted_candidate_ref, eligibility_status) VALUES ('#Q9-TWO-CONF', 'Pending Review'), ('#Q9-TWO-CONF', 'Eligible')`);
+  const r = await run('#Q9-TWO-CONF', 'QUALIFIED', { eligibilityConfirmed: true });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'AMBIGUOUS_PROSPECT_LINK');
+  assert.equal((await events('#Q9-TWO-CONF')).length, 0);
+  assert.equal(Number((await pg.query(`SELECT COUNT(*)::int AS n FROM audit_logs WHERE entity_ref = '#Q9-TWO-CONF'`)).rows[0].n), 0);
+});
+
+await test('Q9-06 Same prospect matched by both prospect_id and converted_candidate_ref: deduplicated as one unique prospect', async () => {
+  await seed('#Q9-DUAL-SAME', { procedure_status: 'New', registration_completed: true, first_instalment_paid: true });
+  const p = await pg.query(`INSERT INTO public.prospects (converted_candidate_ref, eligibility_status) VALUES ('#Q9-DUAL-SAME', 'Eligible') RETURNING id`);
+  await pg.query(`UPDATE public.candidats SET prospect_id = $1 WHERE ref = '#Q9-DUAL-SAME'`, [p.rows[0].id]);
+  const r = await run('#Q9-DUAL-SAME', 'QUALIFIED', {});
+  assert.equal(r.status, 200);
+  assert.ok((await cand('#Q9-DUAL-SAME')).qualified_at);
+});
+
 console.log(`ALL LIFECYCLE REMEDIATION TESTS PASSED (${passed}/${passed})`);

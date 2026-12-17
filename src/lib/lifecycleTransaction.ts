@@ -227,19 +227,32 @@ export async function executeLifecycleTransaction(
   }
 
   // Q9: For QUALIFIED, resolve trusted server-side eligibility from linked prospect (if any).
+  // Deduplicates by prospect id so matching via both prospect_id and converted_candidate_ref
+  // counts as one unique prospect; >1 distinct prospects fail closed with 409 AMBIGUOUS_PROSPECT_LINK.
   if (event === 'QUALIFIED' && cand.prospect_eligibility_status === undefined) {
     const hasProspects = await tx.query<{ exists: boolean }>(
       `SELECT to_regclass('public.prospects') IS NOT NULL AS exists`
     );
     if (hasProspects.rows[0]?.exists) {
-      const pRes = await tx.query<{ eligibility_status: string | null }>(
-        `SELECT eligibility_status FROM public.prospects
+      const pRes = await tx.query<{ id: number; eligibility_status: string | null }>(
+        `SELECT DISTINCT id, eligibility_status FROM public.prospects
          WHERE ($1::int IS NOT NULL AND id = $1::int)
             OR converted_candidate_ref = $2
-         ORDER BY id DESC LIMIT 1`,
+         ORDER BY id ASC`,
         [cand.prospect_id ?? null, ref]
       );
-      if (pRes.rows.length > 0) {
+      if (pRes.rows.length > 1) {
+        return {
+          status: 409,
+          body: {
+            ok: false,
+            code: 'AMBIGUOUS_PROSPECT_LINK',
+            error: 'Multiple prospect records match this candidate; qualification cannot proceed until the link is resolved.',
+            matching_prospect_ids: pRes.rows.map((r) => r.id),
+          },
+        };
+      }
+      if (pRes.rows.length === 1) {
         cand.prospect_eligibility_status = pRes.rows[0].eligibility_status ?? null;
       }
     }
