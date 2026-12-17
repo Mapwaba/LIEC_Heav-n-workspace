@@ -99,7 +99,7 @@ export type LifecycleEventType =
   | 'CASE_CLOSED_COMPLETE'
   | 'CASE_CLOSED_INCOMPLETE'
   | 'CASE_REOPENED'
-  | 'RECORD_ARCHIVED'
+  // Recorded by /api/retention only (D4). RECORD_ARCHIVED removed (Q2).
   | 'RETENTION_LEGAL_REVIEWED'
   | 'RECORD_PURGED';
 
@@ -120,6 +120,69 @@ export interface CandidateLifecycleRecord {
   deletion_due_at?: string | null;
   retention_status?: string | null;
   legal_review_status?: string | null;
+  // Database-authoritative prerequisites (Q9 / D6)
+  qualified_at?: string | null;
+  registration_completed?: boolean | null;
+  first_instalment_paid?: boolean | null;
+  // Partial reopening restriction (D1)
+  reopened_for_correction?: boolean | null;
+}
+
+/** Closure events: each starts a new closure episode (D1). */
+export const CLOSURE_EVENTS: readonly LifecycleEventType[] = [
+  'CASE_CLOSED_COMPLETE',
+  'CASE_CLOSED_INCOMPLETE',
+  'APPLICATION_REJECTED',
+  'DROPPED_CANCELLED',
+  'VISA_APPEAL_FAILED',
+];
+
+/** D5 approved classes. All other events keep their existing semantics. */
+export const IDEMPOTENT_EVENTS: readonly LifecycleEventType[] = [
+  'QUALIFIED',
+  'SCHOOL_ADMITTED',
+  'API_OBTAINED',
+  'VISA_OBTAINED',
+  'VISA_RECEIVED_CONFIRMED',
+];
+export const REPEATABLE_EVENTS: readonly LifecycleEventType[] = [
+  'VISA_APPOINTMENT_SCHEDULED',
+  'AVI_APPLIED',
+  'ACCOMMODATION_APPLIED',
+];
+export const TERMINAL_EVENTS: readonly LifecycleEventType[] = [
+  'CASE_CLOSED_COMPLETE',
+  'CASE_CLOSED_INCOMPLETE',
+  'APPLICATION_REJECTED',
+  'DROPPED_CANCELLED',
+  'VISA_APPEAL_FAILED',
+  'CASE_REOPENED',
+  'VISA_APPEAL_INITIATED',
+  'VISA_APPEAL_SUCCEEDED',
+];
+
+/** Lifecycle events that are recorded only by /api/retention, never submitted to the engine (D4). */
+export const RETENTION_RECORDED_EVENTS = ['RETENTION_LEGAL_REVIEWED', 'RECORD_PURGED'] as const;
+
+/**
+ * For idempotent events: true when the record already reflects the event's target state,
+ * so a repeated submission must be a no-op (no new event / audit rows).
+ */
+export function isIdempotentTargetReached(current: CandidateLifecycleRecord, event: LifecycleEventType): boolean {
+  switch (event) {
+    case 'QUALIFIED':
+      return Boolean(current.qualified_at) && current.admission_status === 'Qualified';
+    case 'SCHOOL_ADMITTED':
+      return current.admission_status === 'School admitted';
+    case 'API_OBTAINED':
+      return current.admission_status === 'API obtained';
+    case 'VISA_OBTAINED':
+      return current.admission_status === 'Visa obtained';
+    case 'VISA_RECEIVED_CONFIRMED':
+      return current.admission_status === 'Visa obtained' && Boolean(current.visa_received_at);
+    default:
+      return false;
+  }
 }
 
 export interface TransitionPayload {
@@ -150,6 +213,7 @@ export interface TransitionResult {
   ok: boolean;
   error?: string;
   code?: string;
+  missing?: string[];
   nextAdmissionStatus?: AdmissionStatus;
   nextProcedureStatus?: ProcedureStatus;
   updates?: Record<string, any>;
@@ -219,8 +283,9 @@ export interface RetentionCalculation {
 }
 
 /**
- * Computes deterministic operational retention deadlines under LIEC policy
- * and applies the DRC-only legal safeguard (REQUIRES_REVIEW by default).
+ * @deprecated Retired 2/7/18-month model (Owner decision D3). Not used operationally;
+ * the authoritative policy is the 11-month document retention in src/lib/retentionPolicy.ts.
+ * Kept exported only for historical reference.
  */
 export function calculateRetentionSchedule(params: {
   outcome: 'APPLICATION_REJECTED' | 'DROPPED_CANCELLED' | 'CLOSE_COMPLETE' | 'CLOSE_INCOMPLETE';
@@ -364,6 +429,26 @@ export function validateLifecycleTransition(
     };
   }
 
+  // Retention events are owned by /api/retention and are never applied through the engine (D4)
+  if ((RETENTION_RECORDED_EVENTS as readonly string[]).includes(payload.event)) {
+    return {
+      ok: false,
+      code: 'RETENTION_EVENT_NOT_SUPPORTED',
+      error: 'Retention events are recorded exclusively by the retention service (/api/retention).',
+    };
+  }
+
+  // Partial reopening (D1): a record reopened for correction must not advance its lifecycle.
+  // Only a new closure is accepted until an approved unlock rule exists.
+  if (!closed && current.reopened_for_correction && !CLOSURE_EVENTS.includes(payload.event)) {
+    return {
+      ok: false,
+      code: 'REOPENED_FOR_CORRECTION',
+      error:
+        'This record was reopened for correction only. Lifecycle progression events are blocked; only a new closure may be recorded.',
+    };
+  }
+
   const buildSuccess = (
     nextAdm: AdmissionStatus | null,
     nextProc: ProcedureStatus | null,
@@ -397,23 +482,35 @@ export function validateLifecycleTransition(
 
   switch (payload.event) {
     case 'QUALIFIED': {
-      if (!payload.eligibilityConfirmed || !payload.registrationCompleted || !payload.firstInstalmentVerified) {
+      // Q9: registration and first instalment are read from the database record, never from client flags.
+      // Eligibility has no authoritative candidats column, so it remains an explicit attestation (see report).
+      const missing: string[] = [];
+      if (!payload.eligibilityConfirmed) missing.push('eligibility_confirmed');
+      if (current.registration_completed !== true) missing.push('registration_completed');
+      if (current.first_instalment_paid !== true) missing.push('first_instalment_paid');
+      if (missing.length > 0) {
         return {
           ok: false,
           code: 'PREREQUISITE_MISSING',
+          missing,
           error:
-            'Qualification requires all three mandatory conditions: eligibility confirmed, administrative registration completed, and first instalment verified.',
+            'Qualification requires eligibility confirmed, administrative registration completed and first instalment paid (registration and payment are verified from the student record).',
         };
       }
       return buildSuccess('Qualified', 'New', { qualified_at: nowIso });
     }
 
     case 'WEBINAIRE_STARTED': {
-      if (!payload.firstInstalmentVerified) {
+      // D6: database-authoritative prerequisites; client-supplied flags are ignored.
+      const missing: string[] = [];
+      if (current.first_instalment_paid !== true) missing.push('first_instalment_paid');
+      if (!current.qualified_at) missing.push('qualified_at');
+      if (missing.length > 0) {
         return {
           ok: false,
           code: 'PREREQUISITE_MISSING',
-          error: 'First instalment payment must be verified before starting Webinaire in progress.',
+          missing,
+          error: `Webinaire in progress requires a verified first instalment and a recorded qualification date (missing: ${missing.join(', ')}).`,
         };
       }
       return buildSuccess('Webinaire in progress', 'In progress');
@@ -541,7 +638,7 @@ export function validateLifecycleTransition(
       if (prevAdm !== 'Visa rejected') {
         return {
           ok: false,
-          code: 'INVALID_STATE',
+          code: 'APPEAL_STATE_CONFLICT',
           error: 'A visa appeal can only be initiated after Visa rejected.',
         };
       }
@@ -552,7 +649,7 @@ export function validateLifecycleTransition(
       if (prevAdm !== 'Visa appeal') {
         return {
           ok: false,
-          code: 'INVALID_STATE',
+          code: 'APPEAL_STATE_CONFLICT',
           error: 'Appeal success requires Admission Status to be Visa appeal.',
         };
       }
@@ -590,11 +687,6 @@ export function validateLifecycleTransition(
           error: 'Closing notes are mandatory and must not exceed 5,000 characters.',
         };
       }
-      const retention = calculateRetentionSchedule({
-        outcome: 'CLOSE_INCOMPLETE',
-        eventTimestamp: now,
-        now,
-      });
       return buildSuccess(
         prevAdm as AdmissionStatus,
         'Close incomplete',
@@ -605,9 +697,9 @@ export function validateLifecycleTransition(
           closure_note: notes,
           closed_by: payload.actorEmail,
           closed_at: nowIso,
-          ...retention,
+          reopened_for_correction: false,
         },
-        { closing_code: code, appeal_failed: payload.event === 'VISA_APPEAL_FAILED' }
+        { closure_status: 'CLOSED_INCOMPLETE', closing_code: code, appeal_failed: payload.event === 'VISA_APPEAL_FAILED' }
       );
     }
 
@@ -642,11 +734,6 @@ export function validateLifecycleTransition(
           error: 'Closing notes are mandatory and must not exceed 5,000 characters.',
         };
       }
-      const retention = calculateRetentionSchedule({
-        outcome: 'CLOSE_COMPLETE',
-        eventTimestamp: now,
-        now,
-      });
       return buildSuccess(
         'Visa obtained',
         'Close complete',
@@ -658,42 +745,44 @@ export function validateLifecycleTransition(
           closure_note: notes,
           closed_by: payload.actorEmail,
           closed_at: nowIso,
-          ...retention,
+          reopened_for_correction: false,
         },
-        { closing_code: code }
+        { closure_status: 'CLOSED_COMPLETE', closing_code: code }
       );
     }
 
     case 'APPLICATION_REJECTED': {
-      const retention = calculateRetentionSchedule({
-        outcome: 'APPLICATION_REJECTED',
-        eventTimestamp: now,
-        now,
-      });
-      return buildSuccess('Application rejected', 'Close incomplete', {
-        closure_status: 'CLOSED_INCOMPLETE',
-        closing_code: payload.closingCode || 'Closed by advisor',
-        closing_notes: (payload.closingNotes || payload.note || 'Application rejected').slice(0, 5000),
-        closed_by: payload.actorEmail,
-        closed_at: nowIso,
-        ...retention,
-      });
+      const closingCode = payload.closingCode || 'Closed by advisor';
+      return buildSuccess(
+        'Application rejected',
+        'Close incomplete',
+        {
+          closure_status: 'CLOSED_INCOMPLETE',
+          closing_code: closingCode,
+          closing_notes: (payload.closingNotes || payload.note || 'Application rejected').slice(0, 5000),
+          closed_by: payload.actorEmail,
+          closed_at: nowIso,
+          reopened_for_correction: false,
+        },
+        { closure_status: 'CLOSED_INCOMPLETE', closing_code: closingCode }
+      );
     }
 
     case 'DROPPED_CANCELLED': {
-      const retention = calculateRetentionSchedule({
-        outcome: 'DROPPED_CANCELLED',
-        eventTimestamp: now,
-        now,
-      });
-      return buildSuccess('Dropped / cancelled', 'Close incomplete', {
-        closure_status: 'CLOSED_INCOMPLETE',
-        closing_code: payload.closingCode || 'Closed without follow-up',
-        closing_notes: (payload.closingNotes || payload.note || 'Dropped / cancelled').slice(0, 5000),
-        closed_by: payload.actorEmail,
-        closed_at: nowIso,
-        ...retention,
-      });
+      const closingCode = payload.closingCode || 'Closed without follow-up';
+      return buildSuccess(
+        'Dropped / cancelled',
+        'Close incomplete',
+        {
+          closure_status: 'CLOSED_INCOMPLETE',
+          closing_code: closingCode,
+          closing_notes: (payload.closingNotes || payload.note || 'Dropped / cancelled').slice(0, 5000),
+          closed_by: payload.actorEmail,
+          closed_at: nowIso,
+          reopened_for_correction: false,
+        },
+        { closure_status: 'CLOSED_INCOMPLETE', closing_code: closingCode }
+      );
     }
 
     case 'CASE_REOPENED': {
@@ -719,20 +808,31 @@ export function validateLifecycleTransition(
           error: 'A documented reopening reason (minimum 10 characters) is required.',
         };
       }
-      // Preserves closed_at history in lifecycle events; clears active retention deadline until next closure
+      // D1 partial reopen: admission_status unchanged, record opened for correction only.
+      // Q5: current closing notes/code are cleared; the original closure is preserved in history
+      // (the original closure event row plus this event's metadata).
       return buildSuccess(
-        (prevAdm as AdmissionStatus) || 'Qualified',
+        prevAdm as AdmissionStatus,
         'In progress',
         {
-          closure_status: 'ACTIVE',
+          closure_status: null,
+          closing_code: null,
+          closing_notes: null,
+          closure_note: null,
           reopened_by: payload.actorEmail,
           reopened_at: nowIso,
           reopen_reason: reason,
-          retention_status: 'ACTIVE',
-          archive_due_at: null,
-          deletion_due_at: null,
+          reopened_for_correction: true,
         },
-        { previous_closed_at: current.closed_at || null, previous_procedure_status: prevProc, reopen_reason: reason }
+        {
+          previous_closed_at: current.closed_at || null,
+          previous_closed_by: (current as any).closed_by || null,
+          previous_closure_status: current.closure_status || null,
+          previous_closing_code: current.closing_code || null,
+          previous_closing_notes: current.closing_notes || null,
+          previous_procedure_status: prevProc,
+          reopen_reason: reason,
+        }
       );
     }
 

@@ -638,8 +638,6 @@ export default function CandidatsScreen({
           program: formProgram.trim(),
           country: formCountry.trim(),
           nationality: formNationality.trim(),
-          admission_status: formAdmissionStatus.trim(),
-          procedure_status: formProcedureStatus.trim(),
           parent_full_name: formParentFullName.trim(),
           parent_relation: formParentRelation.trim(),
           parent_phone: formParentPhone.trim(),
@@ -684,6 +682,28 @@ export default function CandidatsScreen({
     }
   };
 
+  // Admin-only Legal Hold / deletion approval (server-enforced; recorded as RETENTION_LEGAL_REVIEWED)
+  const handleLegalReview = async (action: 'set_legal_hold' | 'release_legal_hold' | 'approve_deletion') => {
+    if (!selectedCandidat) return;
+    const reason = window.prompt(isEn ? 'Enter a documented reason (minimum 10 characters):' : 'Motif documenté (minimum 10 caractères) :');
+    if (!reason || reason.trim().length < 10) {
+      onNotify(isEn ? 'A documented reason (minimum 10 characters) is required.' : 'Un motif documenté (minimum 10 caractères) est requis.');
+      return;
+    }
+    const res = await fetch('/api/retention', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student_ref: selectedCandidat.ref, action, reason: reason.trim() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.ok) {
+      await onRefresh?.();
+      onNotify(isEn ? 'Retention decision recorded.' : 'Décision de rétention enregistrée.');
+    } else {
+      onNotify(data?.error || 'Retention decision failed.');
+    }
+  };
+
   // Handle Early or Deadline Sensitive Document Purge
   const handlePurgeDocuments = async () => {
     if (!selectedCandidat) return;
@@ -697,7 +717,10 @@ export default function CandidatsScreen({
         },
         body: JSON.stringify({
           student_ref: selectedCandidat.ref,
-          action: selectedCandidat.visa_status === 'Obtained' ? 'early_purge_visa' : 'deadline_purge',
+          action:
+            selectedCandidat.admission_status === 'Visa obtained' && selectedCandidat.visa_received_at
+              ? 'early_purge_visa'
+              : 'deadline_purge',
           notes: 'Sensitive documents deleted under LIEC retention policy following confirmed visa / retention deadline.',
         }),
       });
@@ -1214,7 +1237,7 @@ export default function CandidatsScreen({
                       }
                       const res = await fetch('/api/candidats', {
                         method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
                         body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_COMPLETE', note: note.trim() }),
                       });
                       const data = await res.json().catch(() => ({})); if (res.ok && data?.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record closed as Closed Complete.' : 'Dossier clôturé (Complet).'); } else { onNotify(data?.error || 'Closure failed.'); }
@@ -1234,7 +1257,7 @@ export default function CandidatsScreen({
                       }
                       const res = await fetch('/api/candidats', {
                         method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
                         body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_INCOMPLETE', note: note.trim() }),
                       });
                       const data = await res.json().catch(() => ({})); if (res.ok && data?.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record closed as Closed Incomplete.' : 'Dossier clôturé (Incomplet).'); } else { onNotify(data?.error || 'Closure failed.'); }
@@ -1267,7 +1290,7 @@ export default function CandidatsScreen({
                     }
                     const res = await fetch('/api/candidats/lifecycle', {
                       method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
+                      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
                       body: JSON.stringify({
                         ref: selectedCandidat.ref,
                         event: 'CASE_REOPENED',
@@ -1477,49 +1500,35 @@ export default function CandidatsScreen({
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                           {isEn ? "Admission Status" : "Statut d’Admission"}
                         </label>
-                        <select
-                          value={formAdmissionStatus}
-                          onChange={(e) => {
-                            const nextAdm = e.target.value;
-                            setFormAdmissionStatus(nextAdm);
-                            if (nextAdm === 'Awaiting school-fee deposit') {
-                              setFormProcedureStatus('On hold');
-                            }
-                          }}
-                          className="w-full py-2 px-3 rounded-lg border border-slate-300 bg-white text-slate-900"
+                        <div
+                          data-testid="section-a-admission-status"
+                          className="w-full py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 text-slate-900"
+                          title={isEn ? 'Changed only through controlled lifecycle actions' : 'Modifiable uniquement via les actions de cycle de vie'}
                         >
-                          <option value="">{isEn ? '— Select Admission Status —' : '— Sélectionner —'}</option>
-                          {formAdmissionStatus &&
-                            !(ADMISSION_STATUSES as readonly string[]).includes(formAdmissionStatus) && (
-                              <option value={formAdmissionStatus}>{formAdmissionStatus}</option>
-                            )}
-                          {ADMISSION_STATUSES.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
+                          {formAdmissionStatus || (isEn ? 'Not set' : 'Non défini')}
+                          {formAdmissionStatus && !(ADMISSION_STATUSES as readonly string[]).includes(formAdmissionStatus) && (
+                            <span className="ml-2 text-[10px] font-semibold text-amber-700">
+                              {isEn ? 'Legacy status — lifecycle review needed' : 'Statut hérité — revue requise'}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                           {isEn ? "Procedure Status" : "Statut de Procédure"}
                         </label>
-                        <select
-                          value={formProcedureStatus}
-                          onChange={(e) => setFormProcedureStatus(e.target.value)}
-                          className="w-full py-2 px-3 rounded-lg border border-slate-300 bg-white text-slate-900"
+                        <div
+                          data-testid="section-a-procedure-status"
+                          className="w-full py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 text-slate-900"
+                          title={isEn ? 'Changed only through controlled lifecycle actions' : 'Modifiable uniquement via les actions de cycle de vie'}
                         >
-                          <option value="">{isEn ? '— Select Procedure Status —' : '— Sélectionner —'}</option>
-                          {formProcedureStatus &&
-                            !(PROCEDURE_STATUSES as readonly string[]).includes(formProcedureStatus) && (
-                              <option value={formProcedureStatus}>{formProcedureStatus}</option>
-                            )}
-                          {PROCEDURE_STATUSES.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
+                          {formProcedureStatus || (isEn ? 'Not set' : 'Non défini')}
+                          {formProcedureStatus && !(PROCEDURE_STATUSES as readonly string[]).includes(formProcedureStatus) && (
+                            <span className="ml-2 text-[10px] font-semibold text-amber-700">
+                              {isEn ? 'Legacy status — lifecycle review needed' : 'Statut hérité — revue requise'}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1716,7 +1725,11 @@ export default function CandidatsScreen({
                         <span className="text-emerald-700 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Purged (Compliant)
                         </span>
-                      ) : selectedCandidat.visa_status === 'Obtained' ? (
+                      ) : selectedCandidat.legal_review_status === 'LEGAL_HOLD' ? (
+                        <span className="text-rose-700 flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5" /> {isEn ? 'Legal Hold (deletion blocked)' : 'Gel juridique (suppression bloquée)'}
+                        </span>
+                      ) : selectedCandidat.admission_status === 'Visa obtained' && selectedCandidat.visa_received_at ? (
                         <span className="text-amber-700 flex items-center gap-1">
                           <AlertTriangle className="w-3.5 h-3.5" /> Eligible for Early Purge
                         </span>
@@ -1740,6 +1753,29 @@ export default function CandidatsScreen({
                       >
                         {isEn ? 'Purge Sensitive Documents' : 'Purger Documents'}
                       </button>
+                    )}
+                    {isAdmin && !selectedCandidat.documents_purged && (
+                      <div className="mt-2 flex flex-wrap gap-1.5" data-testid="retention-admin-controls">
+                        {selectedCandidat.legal_review_status === 'LEGAL_HOLD' ? (
+                          <button type="button" onClick={() => handleLegalReview('release_legal_hold')}
+                            className="px-2 py-0.5 text-[11px] font-semibold rounded border border-slate-300 bg-white hover:bg-slate-50">
+                            {isEn ? 'Release Legal Hold' : 'Lever le gel juridique'}
+                          </button>
+                        ) : (
+                          <>
+                            <button type="button" onClick={() => handleLegalReview('set_legal_hold')}
+                              className="px-2 py-0.5 text-[11px] font-semibold rounded border border-rose-300 text-rose-800 bg-white hover:bg-rose-50">
+                              {isEn ? 'Set Legal Hold' : 'Activer le gel juridique'}
+                            </button>
+                            {selectedCandidat.legal_review_status !== 'APPROVED_FOR_DELETION' && (
+                              <button type="button" onClick={() => handleLegalReview('approve_deletion')}
+                                className="px-2 py-0.5 text-[11px] font-semibold rounded border border-slate-300 bg-white hover:bg-slate-50">
+                                {isEn ? 'Approve Deletion' : 'Approuver la suppression'}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -2187,7 +2223,7 @@ export default function CandidatsScreen({
                             }
                             const res = await fetch('/api/candidats', {
                               method: 'PATCH',
-                              headers: { 'Content-Type': 'application/json' },
+                              headers: { 'Content-Type': 'application/json', 'Idempotency-Key': (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
                               body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_COMPLETE', note: note.trim() }),
                             });
                             const data = await res.json().catch(() => ({})); if (res.ok && data?.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record closed as Closed Complete.' : 'Dossier clôturé (Complet).'); } else { onNotify(data?.error || 'Closure failed.'); }
@@ -2207,7 +2243,7 @@ export default function CandidatsScreen({
                             }
                             const res = await fetch('/api/candidats', {
                               method: 'PATCH',
-                              headers: { 'Content-Type': 'application/json' },
+                              headers: { 'Content-Type': 'application/json', 'Idempotency-Key': (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
                               body: JSON.stringify({ ref: selectedCandidat.ref, action: 'close_student', closureStatus: 'CLOSED_INCOMPLETE', note: note.trim() }),
                             });
                             const data = await res.json().catch(() => ({})); if (res.ok && data?.ok) { await onRefresh?.(); onNotify(isEn ? 'Student record closed as Closed Incomplete.' : 'Dossier clôturé (Incomplet).'); } else { onNotify(data?.error || 'Closure failed.'); }
@@ -2229,7 +2265,7 @@ export default function CandidatsScreen({
                           }
                           const res = await fetch('/api/candidats', {
                             method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
                             body: JSON.stringify({ ref: selectedCandidat.ref, action: 'reopen_student', reason: reason.trim() }),
                           });
                           const data = await res.json().catch(() => ({}));

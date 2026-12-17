@@ -29,6 +29,10 @@ await db.exec(`
     deletion_due_at TIMESTAMPTZ,
     retention_status VARCHAR(32) DEFAULT 'ACTIVE',
     legal_review_status VARCHAR(32) DEFAULT 'REQUIRES_REVIEW',
+    qualified_at TIMESTAMPTZ,
+    -- Synthetic fixture: database-authoritative prerequisites satisfied for QUALIFIED (Q9)
+    registration_completed BOOLEAN NOT NULL DEFAULT TRUE,
+    first_instalment_paid BOOLEAN NOT NULL DEFAULT TRUE,
     history_json TEXT DEFAULT '[]'
   );
   CREATE TABLE public.student_lifecycle_events (
@@ -54,6 +58,8 @@ await db.exec(`
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
   );
 `);
+import fs from 'node:fs';
+await db.exec(fs.readFileSync(new URL('../migrations/20261217_01_lifecycle_remediation_schema.sql', import.meta.url), 'utf8'));
 
 const pgLikeClient = {
   engine: 'pglite',

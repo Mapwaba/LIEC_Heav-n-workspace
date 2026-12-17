@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, withTransaction } from '../../../../lib/db';
 import { authenticateServerRequest, evaluateModuleAccess } from '../../../../lib/rbac';
 import {
-  validateLifecycleTransition,
   isRecordClosed,
   LifecycleEventType,
 } from '../../../../lib/studentLifecycle';
-import { executeLifecycleTransaction } from '../../../../lib/lifecycleTransaction';
+import { executeLifecycleTransaction, recordCorrectionEvent } from '../../../../lib/lifecycleTransaction';
+import { LIFECYCLE_DEPS, isLifecycleAdmin, isUniqueViolation } from '../../../../lib/lifecycleDeps';
 
 async function ensureLifecycleSchema(db: any) {
   await db.query(`ALTER TABLE public.candidats ADD COLUMN IF NOT EXISTS admission_status VARCHAR(64)`).catch(() => {});
@@ -86,10 +86,7 @@ export async function GET(req: NextRequest) {
         reopened_at: cand.reopened_at || null,
         reopened_by: cand.reopened_by || null,
         reopen_reason: cand.reopen_reason || null,
-        retention_start_at: cand.retention_start_at || null,
-        archive_due_at: cand.archive_due_at || null,
-        deletion_due_at: cand.deletion_due_at || null,
-        retention_status: cand.retention_status || 'ACTIVE',
+        reopened_for_correction: Boolean(cand.reopened_for_correction),
         legal_review_status: cand.legal_review_status || 'REQUIRES_REVIEW',
       },
       events: eventsRes.rows,
@@ -116,17 +113,30 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const ref = (body.ref || '').trim();
+    const isAdmin = isLifecycleAdmin(auth.user);
+
+    // Q10: auditable correction of a historical lifecycle event (never an UPDATE/DELETE)
+    if (body.action === 'correct_event') {
+      if (!ref) return NextResponse.json({ error: 'ref is required' }, { status: 400 });
+      const corr = await withTransaction(db, (tx) =>
+        recordCorrectionEvent(tx, {
+          ref,
+          originalEventId: Number(body.originalEventId),
+          actorEmail: auth.user.email,
+          isAdmin,
+          reason: String(body.reason || ''),
+          correction: body.correction || {},
+        })
+      );
+      return NextResponse.json(corr.body, { status: corr.status });
+    }
+
     const event = (body.event || '').trim() as LifecycleEventType;
     if (!ref || !event) {
       return NextResponse.json({ error: 'ref and event are required' }, { status: 400 });
     }
 
     await ensureLifecycleSchema(db);
-
-    const isAdmin =
-      auth.user.business_profile === 'Admin' ||
-      (auth.user.technical_roles || []).includes('admin') ||
-      (auth.user.technical_roles || []).includes('lh_security_admin');
 
     const result = await withTransaction(db, (tx) =>
       executeLifecycleTransaction(
@@ -138,13 +148,20 @@ export async function POST(req: NextRequest) {
           actorRole: auth.user.business_profile,
           isAdmin,
           body,
+          idempotencyKey: req.headers.get('idempotency-key'),
         },
-        { validateLifecycleTransition, isRecordClosed }
+        LIFECYCLE_DEPS
       )
     );
 
     return NextResponse.json(result.body, { status: result.status });
   } catch (err: any) {
+    if (isUniqueViolation(err)) {
+      return NextResponse.json(
+        { ok: false, code: 'IDEMPOTENCY_KEY_CONFLICT', error: 'A concurrent request with the same Idempotency-Key was already processed.' },
+        { status: 409 }
+      );
+    }
     console.error('POST /api/candidats/lifecycle error:', err);
     return NextResponse.json({ error: err?.message || 'Internal error' }, { status: 500 });
   }

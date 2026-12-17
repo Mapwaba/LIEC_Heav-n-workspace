@@ -68,7 +68,8 @@ test('4. Top-bar Reopen (POST /api/candidats/lifecycle) clears BOTH closure_stat
   });
   assert.equal(res.ok, true);
   assert.equal(res.updates.procedure_status, 'In progress');
-  assert.equal(res.updates.closure_status, 'ACTIVE');
+  assert.equal(res.updates.closure_status, null);
+  assert.equal(res.updates.reopened_for_correction, true);
 
   const lifecycleRoute = fs.readFileSync(new URL('../src/app/api/candidats/lifecycle/route.ts', import.meta.url), 'utf8');
   assert.ok(
@@ -100,10 +101,14 @@ test('4. Top-bar Reopen (POST /api/candidats/lifecycle) clears BOTH closure_stat
 
 test('5. Closure-tab Reopen (PATCH /api/candidats action=reopen_student) clears BOTH closure_status and procedure_status', () => {
   const candidatsRoute = fs.readFileSync(new URL('../src/app/api/candidats/route.ts', import.meta.url), 'utf8');
+  // D1: reopen_student is now a thin adapter onto the single lifecycle engine (CASE_REOPENED),
+  // whose UPDATE clears closure_status and sets procedure_status = 'In progress' (asserted in test 4).
+  const reopenBlock = candidatsRoute.slice(candidatsRoute.indexOf("if (action === 'reopen_student')"));
   assert.ok(
-    candidatsRoute.includes("SET closure_status = NULL, procedure_status = 'In progress'"),
-    'candidats/route.ts reopen_student must reset both closure_status and procedure_status'
+    reopenBlock.includes('executeLifecycleTransaction(') && reopenBlock.includes("event: 'CASE_REOPENED'"),
+    'candidats/route.ts reopen_student must delegate to the lifecycle engine (CASE_REOPENED)'
   );
+  assert.ok(!candidatsRoute.includes("SET closure_status = NULL, procedure_status = 'In progress'"), 'no hand-written reopen SQL remains');
   const reloaded = { ...closedRecord, closure_status: null, procedure_status: 'In progress' };
   assert.equal(isRecordClosed(reloaded), false);
 });
