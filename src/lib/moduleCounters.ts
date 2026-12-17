@@ -25,7 +25,8 @@ function isClosedCandidate(c: any): boolean {
     c?.procedure_status === 'Close complete' ||
     c?.procedure_status === 'Close incomplete' ||
     c?.closure_status === 'CLOSED_COMPLETE' ||
-    c?.closure_status === 'CLOSED_INCOMPLETE'
+    c?.closure_status === 'CLOSED_INCOMPLETE' ||
+    c?.closure_status === 'CLOSED_ADMINISTRATIVE'
   );
 }
 

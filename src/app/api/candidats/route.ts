@@ -5,6 +5,8 @@ import { allocateCandidatRef } from '../../../lib/referenceAllocator';
 import { emitStudentRecordUpdatedEvent } from '../../../lib/collaborationSchema';
 import { isRecordClosed } from '../../../lib/studentLifecycle';
 import { isExcludedFromActiveCandidates } from '../../../lib/prospectPromotionGuard';
+import { executeLifecycleTransaction } from '../../../lib/lifecycleTransaction';
+import { LIFECYCLE_DEPS, isLifecycleAdmin, isUniqueViolation } from '../../../lib/lifecycleDeps';
 
 function corsHeaders() {
   return {
@@ -489,6 +491,25 @@ export async function PUT(req: NextRequest) {
       );
     }
 
+    // Decision D2: admission_status / procedure_status may only change through controlled lifecycle events
+    const normStatus = (v: any) => (v === undefined || v === null ? '' : String(v).trim());
+    const admissionChange =
+      body.admission_status !== undefined && normStatus(body.admission_status) !== normStatus(cand.admission_status);
+    const procedureChange =
+      body.procedure_status !== undefined && normStatus(body.procedure_status) !== normStatus(cand.procedure_status);
+    if (admissionChange || procedureChange) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'LIFECYCLE_EVENT_REQUIRED',
+          error:
+            'Admission and procedure statuses cannot be edited directly. Use the controlled lifecycle action for this change.',
+          fields: [admissionChange ? 'admission_status' : null, procedureChange ? 'procedure_status' : null].filter(Boolean),
+        },
+        { status: 422, headers: corsHeaders() }
+      );
+    }
+
     // Validate phone numbers if provided (max 14 digits)
     const phone = body.phone !== undefined ? body.phone.trim() : cand.phone;
     if (phone) {
@@ -521,8 +542,8 @@ export async function PUT(req: NextRequest) {
     const parentRelation = body.parent_relation !== undefined ? body.parent_relation.trim() : cand.parent_relation;
     const rawSexe = body.sexe !== undefined ? body.sexe.trim() : (cand.sexe || 'Male');
     const sexe = (rawSexe === 'Féminin' || rawSexe === 'Female') ? 'Female' : 'Male';
-    const admissionStatus = body.admission_status !== undefined ? body.admission_status.trim() : cand.admission_status;
-    const procedureStatus = body.procedure_status !== undefined ? body.procedure_status.trim() : cand.procedure_status;
+    const admissionStatus = cand.admission_status;
+    const procedureStatus = cand.procedure_status;
     const program = body.program !== undefined ? body.program.trim() : (cand.program || '');
     const description = body.description !== undefined ? body.description : cand.description;
     const newComment = (body.new_comment || body.comments || '').trim();
@@ -1034,7 +1055,8 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    // Phase 2C: Non-destructive Student Record Closure (CLOSED_COMPLETE / CLOSED_INCOMPLETE)
+    // Decision D1/D2: closure goes through the single lifecycle engine (transactional, episode history,
+    // lifecycle event + audit). This action is a thin adapter kept for the existing UI buttons.
     if (action === 'close_student') {
       const closureStatus = String(body.closureStatus || '').trim().toUpperCase();
       const closureNote = String(body.note || body.closureNote || '').trim();
@@ -1050,46 +1072,38 @@ export async function PATCH(req: NextRequest) {
           { status: 400, headers: corsHeaders() }
         );
       }
-
-      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS closure_status VARCHAR(32)`).catch(() => {});
-      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS closure_note TEXT`).catch(() => {});
-      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS closed_by VARCHAR(160)`).catch(() => {});
-      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ`).catch(() => {});
-      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS reopened_by VARCHAR(160)`).catch(() => {});
-      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS reopened_at TIMESTAMPTZ`).catch(() => {});
-      await db.query(`ALTER TABLE candidats ADD COLUMN IF NOT EXISTS reopen_reason TEXT`).catch(() => {});
-
-      const closedAtIso = new Date().toISOString();
-      const actor = body.author || authorSignature;
-      const history = JSON.parse(cand.history_json || '[]');
-      history.unshift({
-        timestamp: closedAtIso.replace('T', ' ').substring(0, 19),
-        author: actor,
-        activity_type: 'STUDENT_RECORD_CLOSED',
-        closure_status: closureStatus,
-        note: closureNote,
-        details: `Student record closed as ${closureStatus}. Note: ${closureNote}`,
-      });
-
-      await db.query(
-        `UPDATE candidats
-         SET closure_status = $1, closure_note = $2, closed_by = $3, closed_at = NOW(),
-             history_json = $4, version = version + 1, updated_at = NOW()
-         WHERE ref = $5`,
-        [closureStatus, closureNote, actor, JSON.stringify(history), ref]
-      );
-      await db
-        .query(
-          `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
-           VALUES ($1, 'STUDENT_RECORD_CLOSED', $2, 'SUCCESS', $3)`,
-          [actor, ref, `Closed as ${closureStatus}. Note: ${closureNote}`]
-        )
-        .catch(() => {});
-
-      return NextResponse.json({ ok: true, ref, closure_status: closureStatus, closed_by: actor, history }, { headers: corsHeaders() });
+      // CASE_CLOSED_COMPLETE keeps its visa-completion prerequisites (not weakened).
+      const lifecycleEvent = closureStatus === 'CLOSED_COMPLETE' ? 'CASE_CLOSED_COMPLETE' : 'CASE_CLOSED_INCOMPLETE';
+      const closingCode = closureStatus === 'CLOSED_COMPLETE' ? 'Closed complete' : 'Closed incomplete';
+      try {
+        const result = await withTransaction(db, (tx) =>
+          executeLifecycleTransaction(
+            tx,
+            {
+              ref: cand.ref,
+              event: lifecycleEvent,
+              actorEmail: currentUser.email,
+              actorRole: currentUser.business_profile,
+              isAdmin: isLifecycleAdmin(currentUser),
+              body: { closingCode, closingNotes: closureNote },
+              idempotencyKey: req.headers.get('idempotency-key'),
+            },
+            LIFECYCLE_DEPS
+          )
+        );
+        return NextResponse.json(result.body, { status: result.status, headers: corsHeaders() });
+      } catch (err: any) {
+        if (isUniqueViolation(err)) {
+          return NextResponse.json(
+            { ok: false, code: 'IDEMPOTENCY_KEY_CONFLICT', error: 'A concurrent request with the same Idempotency-Key was already processed.' },
+            { status: 409, headers: corsHeaders() }
+          );
+        }
+        throw err;
+      }
     }
 
-    // Phase 2C: Audited Admin-only Reopening of a Closed Student Record
+    // Decision D1 partial reopening via the single lifecycle engine (Admin only, record must be closed).
     if (action === 'reopen_student') {
       if (auth.user.business_profile !== 'Admin') {
         return NextResponse.json(
@@ -1104,35 +1118,32 @@ export async function PATCH(req: NextRequest) {
           { status: 400, headers: corsHeaders() }
         );
       }
-
-      const actor = body.author || authorSignature;
-      const reopenedAtIso = new Date().toISOString();
-      const history = JSON.parse(cand.history_json || '[]');
-      history.unshift({
-        timestamp: reopenedAtIso.replace('T', ' ').substring(0, 19),
-        author: actor,
-        activity_type: 'STUDENT_RECORD_REOPENED',
-        reason,
-        details: `Closed student record reopened by Admin. Reason: ${reason}`,
-      });
-
-      await db.query(
-        `UPDATE candidats
-         SET closure_status = NULL, procedure_status = 'In progress',
-             reopened_by = $1, reopened_at = NOW(), reopen_reason = $2,
-             history_json = $3, version = version + 1, updated_at = NOW()
-         WHERE ref = $4`,
-        [actor, reason, JSON.stringify(history), ref]
-      );
-      await db
-        .query(
-          `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
-           VALUES ($1, 'STUDENT_RECORD_REOPENED', $2, 'SUCCESS', $3)`,
-          [actor, ref, `Reopened by Admin. Reason: ${reason}`]
-        )
-        .catch(() => {});
-
-      return NextResponse.json({ ok: true, ref, closure_status: null, reopened_by: actor, history }, { headers: corsHeaders() });
+      try {
+        const result = await withTransaction(db, (tx) =>
+          executeLifecycleTransaction(
+            tx,
+            {
+              ref: cand.ref,
+              event: 'CASE_REOPENED',
+              actorEmail: currentUser.email,
+              actorRole: currentUser.business_profile,
+              isAdmin: true,
+              body: { reopenReason: reason },
+              idempotencyKey: req.headers.get('idempotency-key'),
+            },
+            LIFECYCLE_DEPS
+          )
+        );
+        return NextResponse.json(result.body, { status: result.status, headers: corsHeaders() });
+      } catch (err: any) {
+        if (isUniqueViolation(err)) {
+          return NextResponse.json(
+            { ok: false, code: 'IDEMPOTENCY_KEY_CONFLICT', error: 'A concurrent request with the same Idempotency-Key was already processed.' },
+            { status: 409, headers: corsHeaders() }
+          );
+        }
+        throw err;
+      }
     }
 
     if (action === 'toggle_piece') {

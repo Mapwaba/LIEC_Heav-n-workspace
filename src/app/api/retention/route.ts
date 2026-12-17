@@ -1,7 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
+import { getDb, withTransaction } from '@/lib/db';
 import { authenticateServerRequest, canManageDocumentRetention } from '@/lib/rbac';
 import { deleteDocument } from '@/lib/storage';
+import { recordLifecycleEvent } from '@/lib/lifecycleTransaction';
+import { isLifecycleAdmin } from '@/lib/lifecycleDeps';
+import {
+  evaluateRetentionEligibility,
+  evaluatePurgeGuard,
+  collectDeletionItems,
+} from '@/lib/retentionPolicy';
+import {
+  applyLegalReviewDecision,
+  startDeletionOperation,
+  processDeletionOperation,
+  RetentionDeps,
+  RetentionActor,
+} from '@/lib/retentionDeletion';
 
 function corsHeaders() {
   return {
@@ -18,88 +32,80 @@ export async function OPTIONS() {
   });
 }
 
+const RETENTION_DEPS: RetentionDeps = {
+  withTransaction,
+  recordLifecycleEvent,
+  evaluatePurgeGuard,
+  collectDeletionItems,
+  deleteObject: async (key: string) => {
+    const r = await deleteDocument(key);
+    return { success: r.success, error: r.error };
+  },
+};
+
+function actorOf(user: any): RetentionActor {
+  return { email: user.email, label: `${user.name} (${user.business_profile})`, isAdmin: isLifecycleAdmin(user) };
+}
+
 /**
- * Computes exact 11-month retention deadline and status for a candidate
+ * 11-month retention status for display (authoritative policy in src/lib/retentionPolicy.ts).
  */
 export function computeRetentionStatus(cand: {
   ref: string;
-  full_name: string;
-  email: string;
+  full_name?: string;
+  email?: string;
   qualified_at?: string | null;
   qualification_status?: string | null;
-  visa_status?: string | null;
+  admission_status?: string | null;
+  visa_received_at?: string | null;
   documents_purged?: boolean | null;
+  legal_review_status?: string | null;
 }) {
+  const legalHold = cand.legal_review_status === 'LEGAL_HOLD';
+  const deletionApproved = cand.legal_review_status === 'APPROVED_FOR_DELETION';
   if (cand.documents_purged) {
-    return {
-      status: 'PURGED' as const,
-      statusLabel: 'Purged (Compliant)',
-      deadline: null,
-      daysRemaining: null,
-      isExpired: false,
-      eligibleEarlyPurge: false,
-      requiresReview: false,
-    };
+    return { status: 'PURGED' as const, statusLabel: 'Purged (Compliant)', deadline: null, daysRemaining: null, isExpired: false, eligibleEarlyPurge: false, requiresReview: false, legalHold, deletionApproved };
   }
-
-  if (!cand.qualified_at || cand.qualification_status === 'REQUIRES_REVIEW') {
+  const el = evaluateRetentionEligibility(cand);
+  if (!cand.qualified_at) {
     return {
       status: 'REQUIRES_REVIEW' as const,
-      statusLabel: 'Requires Review (Missing Timestamp)',
+      statusLabel: 'Requires Review (Missing Qualification Date)',
       deadline: null,
       daysRemaining: null,
       isExpired: false,
-      eligibleEarlyPurge: cand.visa_status === 'Obtained',
+      eligibleEarlyPurge: el.earlyEligible,
       requiresReview: true,
+      legalHold,
+      deletionApproved,
     };
   }
-
-  if (cand.qualification_status === 'UNQUALIFIED') {
-    return {
-      status: 'UNQUALIFIED' as const,
-      statusLabel: 'Prospect / Unqualified',
-      deadline: null,
-      daysRemaining: null,
-      isExpired: false,
-      eligibleEarlyPurge: false,
-      requiresReview: false,
-    };
-  }
-
-  // Exact 11 calendar months from qualified_at
-  const qualifiedDate = new Date(cand.qualified_at);
-  const deadlineDate = new Date(qualifiedDate);
-  deadlineDate.setMonth(deadlineDate.getMonth() + 11);
-
-  const now = new Date();
-  const msRemaining = deadlineDate.getTime() - now.getTime();
-  const daysRemaining = Math.ceil(msRemaining / (1000 * 60 * 60 * 24));
-  const isExpired = daysRemaining <= 0;
-  const eligibleEarlyPurge = cand.visa_status === 'Obtained';
-
-  let status: 'ELIGIBLE_EARLY_PURGE' | 'DUE_FOR_PURGE' | 'ACTIVE';
+  let status: 'LEGAL_HOLD' | 'ELIGIBLE_EARLY_PURGE' | 'DUE_FOR_PURGE' | 'ACTIVE';
   let statusLabel: string;
-
-  if (eligibleEarlyPurge) {
-    status = 'ELIGIBLE_EARLY_PURGE';
-    statusLabel = 'Visa Obtained (Eligible for Early Purge)';
-  } else if (isExpired) {
+  if (legalHold) {
+    status = 'LEGAL_HOLD';
+    statusLabel = 'Legal Hold (Deletion Blocked)';
+  } else if (el.standardEligible) {
     status = 'DUE_FOR_PURGE';
     statusLabel = 'Deadline Reached (Due for Deletion)';
+  } else if (el.earlyEligible) {
+    status = 'ELIGIBLE_EARLY_PURGE';
+    statusLabel = 'Visa Received (Eligible for Early Purge)';
   } else {
     status = 'ACTIVE';
-    statusLabel = `${daysRemaining} days remaining`;
+    statusLabel = `${el.daysRemaining} days remaining`;
   }
-
   return {
     status,
     statusLabel,
     qualifiedAt: cand.qualified_at,
-    deadline: deadlineDate.toISOString(),
-    daysRemaining,
-    isExpired,
-    eligibleEarlyPurge,
+    deadline: el.deadline,
+    daysRemaining: el.daysRemaining,
+    isExpired: el.standardEligible,
+    eligibleEarlyPurge: el.earlyEligible,
     requiresReview: false,
+    legalHold,
+    deletionApproved,
   };
 }
 
@@ -118,26 +124,28 @@ export async function GET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const filter = (searchParams.get('filter') || 'all').toLowerCase(); // all | due | eligible | purged | review
 
-    const query = `
-      SELECT
-        c.ref,
-        c.full_name,
-        c.email,
-        c.program,
-        c.application_year,
-        c.qualified_at,
-        c.qualification_status,
-        c.visa_status,
-        c.visa_decision_date,
-        c.documents_purged,
-        c.pieces_json
+    // Operational visibility into unfinished deletion operations
+    if (searchParams.get('view') === 'deletion_operations') {
+      const ops = await db.query(
+        `SELECT o.*, (SELECT COUNT(*)::int FROM document_deletion_items i WHERE i.operation_id = o.id AND i.status <> 'DELETED') AS outstanding_items
+         FROM document_deletion_operations o
+         WHERE o.status <> 'COMPLETED'
+         ORDER BY o.updated_at DESC LIMIT 100`
+      );
+      return NextResponse.json({ ok: true, operations: ops.rows }, { headers: corsHeaders() });
+    }
+
+    const filter = (searchParams.get('filter') || 'all').toLowerCase(); // all | due | eligible | purged | review | hold
+
+    const res = await db.query(`
+      SELECT c.ref, c.full_name, c.email, c.program, c.application_year, c.qualified_at, c.qualification_status,
+             c.admission_status, c.visa_received_at, c.visa_status, c.visa_decision_date, c.documents_purged,
+             c.legal_review_status, c.legal_hold_by, c.legal_hold_at, c.legal_hold_reason,
+             c.deletion_approved_by, c.deletion_approved_at, c.pieces_json
       FROM candidats c
       ORDER BY c.id DESC
-    `;
-
-    const res = await db.query(query);
+    `);
     const candidates = res.rows.map((row: any) => {
       const retention = computeRetentionStatus(row);
       let pieceCount = 0;
@@ -147,7 +155,6 @@ export async function GET(req: NextRequest) {
       } catch {
         pieceCount = 0;
       }
-
       return {
         ref: row.ref,
         full_name: row.full_name,
@@ -156,9 +163,17 @@ export async function GET(req: NextRequest) {
         application_year: row.application_year || '2027–2028',
         qualified_at: row.qualified_at,
         qualification_status: row.qualification_status || (row.qualified_at ? 'QUALIFIED' : 'REQUIRES_REVIEW'),
+        admission_status: row.admission_status,
+        visa_received_at: row.visa_received_at,
         visa_status: row.visa_status || 'Not Applied',
         visa_decision_date: row.visa_decision_date,
         documents_purged: !!row.documents_purged,
+        legal_review_status: row.legal_review_status || 'REQUIRES_REVIEW',
+        legal_hold_by: row.legal_hold_by,
+        legal_hold_at: row.legal_hold_at,
+        legal_hold_reason: row.legal_hold_reason,
+        deletion_approved_by: row.deletion_approved_by,
+        deletion_approved_at: row.deletion_approved_at,
         piece_count: pieceCount,
         retention,
       };
@@ -169,10 +184,10 @@ export async function GET(req: NextRequest) {
       if (filter === 'eligible') return c.retention.eligibleEarlyPurge && !c.documents_purged;
       if (filter === 'purged') return c.documents_purged;
       if (filter === 'review') return c.retention.requiresReview;
+      if (filter === 'hold') return c.retention.legalHold;
       return true;
     });
 
-    // Summary counts
     const counts = {
       total: candidates.length,
       active: candidates.filter((c: any) => c.retention.status === 'ACTIVE').length,
@@ -180,22 +195,12 @@ export async function GET(req: NextRequest) {
       eligibleEarly: candidates.filter((c: any) => c.retention.eligibleEarlyPurge && !c.documents_purged).length,
       purged: candidates.filter((c: any) => c.documents_purged).length,
       requiresReview: candidates.filter((c: any) => c.retention.requiresReview).length,
+      legalHold: candidates.filter((c: any) => c.retention.legalHold).length,
     };
 
-    // Also fetch recent purge logs
-    const logsRes = await db.query(
-      `SELECT * FROM document_retention_logs ORDER BY purged_at DESC LIMIT 20`
-    );
+    const logsRes = await db.query(`SELECT * FROM document_retention_logs ORDER BY purged_at DESC LIMIT 20`);
 
-    return NextResponse.json(
-      {
-        ok: true,
-        counts,
-        candidates: filtered,
-        recentLogs: logsRes.rows,
-      },
-      { headers: corsHeaders() }
-    );
+    return NextResponse.json({ ok: true, counts, candidates: filtered, recentLogs: logsRes.rows }, { headers: corsHeaders() });
   } catch (error: any) {
     console.error('Error fetching retention status:', error);
     return NextResponse.json({ error: error?.message }, { status: 500, headers: corsHeaders() });
@@ -211,364 +216,96 @@ export async function POST(req: NextRequest) {
     const { user } = auth;
     if (!canManageDocumentRetention(user)) {
       return NextResponse.json(
-        { error: 'Forbidden: You do not have permission to initiate document retention purges.' },
+        { error: 'Forbidden: You do not have permission to manage document retention.' },
         { status: 403, headers: corsHeaders() }
       );
     }
+    const actor = actorOf(user);
 
     const body = await req.json();
-    const action = (body.action || 'early_purge_visa').toLowerCase(); // early_purge_visa | deadline_purge | batch_deadline_purge
-    const studentRef = (body.student_ref || body.ref || '').trim();
-    const reasonNotes = (body.reason_notes || body.notes || '').trim();
+    const action = String(body.action || 'early_purge_visa').toLowerCase();
+    const reason = String(body.reason_notes || body.notes || body.reason || '').trim();
+    const rawRef = String(body.student_ref || body.ref || '').trim();
 
-    if (action === 'batch_deadline_purge') {
-      // Find all candidates where 11 months have elapsed and documents not purged
-      const candidatesRes = await db.query(
-        `SELECT ref, full_name, email, qualified_at, qualification_status, documents_purged
-         FROM candidats
-         WHERE documents_purged = FALSE AND qualified_at IS NOT NULL`
-      );
+    // Admin-only Legal Hold and deletion approval (Q4a / Q4b)
+    if (action === 'set_legal_hold' || action === 'release_legal_hold' || action === 'approve_deletion') {
+      if (!rawRef) return NextResponse.json({ error: 'Student reference (student_ref) is required.' }, { status: 400, headers: corsHeaders() });
+      const ref = await resolveRef(db, rawRef);
+      if (!ref) return NextResponse.json({ error: `Student ${rawRef} not found.` }, { status: 404, headers: corsHeaders() });
+      const decision = action === 'set_legal_hold' ? 'SET_LEGAL_HOLD' : action === 'release_legal_hold' ? 'RELEASE_LEGAL_HOLD' : 'APPROVE_DELETION';
+      const r = await applyLegalReviewDecision(db, { ref, decision, reason, actor }, RETENTION_DEPS);
+      return NextResponse.json(r.body, { status: r.status, headers: corsHeaders() });
+    }
 
-      const toPurge = candidatesRes.rows.filter((cand: any) => {
-        const ret = computeRetentionStatus(cand);
-        return ret.isExpired;
-      });
-
-      const purgedRefs: string[] = [];
-      const failedRefs: string[] = [];
-      for (const cand of toPurge) {
-        const res = await executeCandidateDocumentPurge(db, cand, '11_MONTH_DEADLINE_EXPIRED', user, 'Batch retention cleanup');
-        if (res.status === 'PURGED') {
-          purgedRefs.push(cand.ref);
-        } else {
-          failedRefs.push(cand.ref);
-        }
+    // Retry / reconcile an unfinished deletion operation
+    if (action === 'retry_deletion_operation') {
+      const opId = Number(body.operation_id);
+      if (!Number.isInteger(opId) || opId <= 0) {
+        return NextResponse.json({ error: 'operation_id is required.' }, { status: 400, headers: corsHeaders() });
       }
+      const r = await processDeletionOperation(db, { operationId: opId, actor }, RETENTION_DEPS);
+      return NextResponse.json(r.body, { status: r.status, headers: corsHeaders() });
+    }
 
+    // Batch: only approved, non-held, eligible records (Legal Hold excluded in SQL and re-checked under lock)
+    if (action === 'batch_deadline_purge') {
+      const candidatesRes = await db.query(
+        `SELECT ref, qualified_at, admission_status, visa_received_at, documents_purged, legal_review_status
+         FROM candidats
+         WHERE documents_purged = FALSE
+           AND legal_review_status = 'APPROVED_FOR_DELETION'
+           AND qualified_at IS NOT NULL`
+      );
+      const results: Array<{ ref: string; status: number; outcome: any }> = [];
+      for (const cand of candidatesRes.rows) {
+        const g = evaluatePurgeGuard(cand);
+        if (!g.allowed || !g.eligibility.standardEligible) continue;
+        const started = await startDeletionOperation(db, { ref: cand.ref, actor, requestedTrigger: 'deadline_purge' }, RETENTION_DEPS);
+        if (started.status !== 201) {
+          results.push({ ref: cand.ref, status: started.status, outcome: started.body });
+          continue;
+        }
+        const processed = await processDeletionOperation(db, { operationId: started.body.operation_id, actor }, RETENTION_DEPS);
+        results.push({ ref: cand.ref, status: processed.status, outcome: processed.body });
+      }
       return NextResponse.json(
         {
           ok: true,
           action: 'batch_deadline_purge',
-          count: purgedRefs.length,
-          purgedRefs,
-          failedRefs,
+          purgedRefs: results.filter((r) => r.status === 200).map((r) => r.ref),
+          failedRefs: results.filter((r) => r.status !== 200).map((r) => r.ref),
+          results,
         },
         { headers: corsHeaders() }
       );
     }
 
-    if (!studentRef) {
-      return NextResponse.json(
-        { error: 'Student reference (student_ref) is required.' },
-        { status: 400, headers: corsHeaders() }
-      );
+    if (action !== 'early_purge_visa' && action !== 'deadline_purge') {
+      return NextResponse.json({ error: `Unsupported retention action: ${action}` }, { status: 400, headers: corsHeaders() });
     }
+    if (!rawRef) return NextResponse.json({ error: 'Student reference (student_ref) is required.' }, { status: 400, headers: corsHeaders() });
+    const ref = await resolveRef(db, rawRef);
+    if (!ref) return NextResponse.json({ error: `Student ${rawRef} not found.` }, { status: 404, headers: corsHeaders() });
 
-    const candRes = await db.query(
-      `SELECT * FROM candidats WHERE ref = $1 OR ref = $2 OR LOWER(ref) = LOWER($1) LIMIT 1`,
-      [studentRef, `#${studentRef.replace(/^#/, '')}`]
-    );
-
-    if (!candRes.rows || candRes.rows.length === 0) {
-      return NextResponse.json({ error: `Student ${studentRef} not found.` }, { status: 404, headers: corsHeaders() });
+    const started = await startDeletionOperation(db, { ref, actor, requestedTrigger: action }, RETENTION_DEPS);
+    if (started.status !== 201) {
+      return NextResponse.json(started.body, { status: started.status, headers: corsHeaders() });
     }
-
-    const candidate = candRes.rows[0];
-
-    if (candidate.documents_purged) {
-      return NextResponse.json(
-        { error: `Student documents for ${candidate.ref} have already been permanently purged.` },
-        { status: 400, headers: corsHeaders() }
-      );
-    }
-
-    let triggerReason = '11_MONTH_DEADLINE_EXPIRED';
-    if (action === 'early_purge_visa') {
-      if (candidate.visa_status !== 'Obtained') {
-        return NextResponse.json(
-          {
-            error: `Early purge requires confirmed visa obtention (current visa status is '${candidate.visa_status || 'Not Applied'}').`,
-          },
-          { status: 400, headers: corsHeaders() }
-        );
-      }
-      triggerReason = 'VISA_OBTAINED_CONFIRMED';
-    }
-
-    const purgeResult = await executeCandidateDocumentPurge(
-      db,
-      candidate,
-      triggerReason,
-      user,
-      reasonNotes
-    );
-
-    if (purgeResult.status === 'PARTIAL_FAILURE_RETRY_REQUIRED') {
-      return NextResponse.json(
-        {
-          ok: false,
-          success: false,
-          partialFailure: true,
-          student_ref: candidate.ref,
-          trigger_reason: triggerReason,
-          purged_at: purgeResult.purgedAt,
-          files_purged_count: purgeResult.filesPurgedCount,
-          files_purged: purgeResult.filesPurged,
-          storage_verification: purgeResult.storageVerification,
-          failed_storage_deletions: purgeResult.failedStorageDeletions,
-          message: `Document purge encountered partial storage failures. ${purgeResult.failedStorageDeletions?.length || 0} S3 objects failed to delete. documents_purged remains FALSE until all storage deletions are verified.`,
-        },
-        { status: 500, headers: corsHeaders() }
-      );
-    }
-
+    const processed = await processDeletionOperation(db, { operationId: started.body.operation_id, actor }, RETENTION_DEPS);
     return NextResponse.json(
-      {
-        ok: true,
-        success: true,
-        student_ref: candidate.ref,
-        trigger_reason: triggerReason,
-        purged_at: purgeResult.purgedAt,
-        files_purged_count: purgeResult.filesPurgedCount,
-        files_purged: purgeResult.filesPurged,
-        storage_verification: purgeResult.storageVerification,
-        message: `Sensitive documents successfully purged for ${candidate.full_name} (${candidate.ref}). Profile and academic history preserved intact.`,
-      },
-      { headers: corsHeaders() }
+      { ...processed.body, success: processed.status === 200, student_ref: ref, trigger_reason: started.body.trigger_reason },
+      { status: processed.status, headers: corsHeaders() }
     );
   } catch (error: any) {
-    console.error('Error during document retention purge:', error);
+    console.error('Error during document retention operation:', error);
     return NextResponse.json({ error: error?.message }, { status: 500, headers: corsHeaders() });
   }
 }
 
-/**
- * Executes secure deletion of sensitive documents across S3, database payloads, and accommodation tokens
- */
-async function executeCandidateDocumentPurge(
-  db: any,
-  candidate: any,
-  triggerReason: string,
-  user: any,
-  notes: string
-) {
-  const purgedFiles: Array<{ name: string; key?: string; source: string; status: string }> = [];
-  const failedStorageDeletions: Array<{ name: string; key: string; source: string; error: string }> = [];
-
-  // 1. Identify and revoke accommodation tokens & sensitive attachments
-  const accommRes = await db.query(
-    `SELECT id, ref, attachments_json FROM accommodation_requests
-     WHERE student_ref = $1 OR LOWER(student_name) = LOWER($2) OR student_name ILIKE $2`,
-    [candidate.ref, candidate.full_name]
+async function resolveRef(db: any, rawRef: string): Promise<string | null> {
+  const r = await db.query(
+    `SELECT ref FROM candidats WHERE ref = $1 OR ref = $2 OR LOWER(ref) = LOWER($1) LIMIT 1`,
+    [rawRef, `#${rawRef.replace(/^#/, '')}`]
   );
-
-  // Revoke all tokens tied to this candidate or accommodation requests
-  await db.query(
-    `UPDATE accommodation_access_tokens
-     SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP, revoked_by = $1
-     WHERE request_ref IN (SELECT ref FROM accommodation_requests WHERE student_ref = $2 OR LOWER(student_name) = LOWER($3))
-        OR request_ref = $2`,
-    [`${user.name} (${user.business_profile})`, candidate.ref, candidate.full_name]
-  );
-
-  for (const reqRow of accommRes.rows) {
-    // Purge files in attachments_json
-    try {
-      const attachments = JSON.parse(reqRow.attachments_json || '[]');
-      const sanitizedAttachments = [];
-
-      for (const att of attachments) {
-        if (att.s3_key) {
-          const delRes = await deleteDocument(att.s3_key);
-          if (delRes.success) {
-            purgedFiles.push({
-              name: att.name || 'Sensitive Attachment',
-              key: att.s3_key,
-              source: 'accommodation_attachments',
-              status: 'DELETED_S3',
-            });
-          } else {
-            failedStorageDeletions.push({
-              name: att.name || 'Sensitive Attachment',
-              key: att.s3_key,
-              source: 'accommodation_attachments',
-              error: delRes.error || 'S3 object deletion failed',
-            });
-            purgedFiles.push({
-              name: att.name || 'Sensitive Attachment',
-              key: att.s3_key,
-              source: 'accommodation_attachments',
-              status: 'S3_DELETE_FAILED',
-            });
-          }
-        } else {
-          purgedFiles.push({
-            name: att.name || 'Inline Attachment',
-            source: 'accommodation_attachments',
-            status: 'PAYLOAD_PURGED',
-          });
-        }
-        sanitizedAttachments.push({
-          name: att.name,
-          type: att.type,
-          purged: true,
-          purged_at: new Date().toISOString(),
-          status_note: '[SENSITIVE DOCUMENT PURGED UNDER LIEC RETENTION POLICY]',
-        });
-      }
-
-      await db.query(
-        `UPDATE accommodation_requests
-         SET attachments_json = $1
-         WHERE id = $2`,
-        [JSON.stringify(sanitizedAttachments), reqRow.id]
-      );
-    } catch (e) {
-      console.error('Error cleaning accommodation attachments:', e);
-    }
-  }
-
-  // 2. Sanitize pieces_json in candidats and delete any associated S3 objects
-  try {
-    const pieces = JSON.parse(candidate.pieces_json || '[]');
-    const sanitizedPieces = [];
-
-    for (const p of pieces) {
-      if (p.s3_key) {
-        const delRes = await deleteDocument(p.s3_key);
-        if (delRes.success) {
-          purgedFiles.push({
-            name: p.name || 'Academic / Identity Piece',
-            key: p.s3_key,
-            source: 'candidats.pieces_json',
-            status: 'DELETED_S3',
-          });
-        } else {
-          failedStorageDeletions.push({
-            name: p.name || 'Academic / Identity Piece',
-            key: p.s3_key,
-            source: 'candidats.pieces_json',
-            error: delRes.error || 'S3 object deletion failed',
-          });
-          purgedFiles.push({
-            name: p.name || 'Academic / Identity Piece',
-            key: p.s3_key,
-            source: 'candidats.pieces_json',
-            status: 'S3_DELETE_FAILED',
-          });
-        }
-      } else {
-        purgedFiles.push({
-          name: p.name || 'Academic / Identity Piece',
-          source: 'candidats.pieces_json',
-          status: 'PAYLOAD_PURGED',
-        });
-      }
-
-      sanitizedPieces.push({
-        ...p,
-        status: 'purged',
-        meta: 'Document purgé (Politique de rétention)',
-        data_base64: undefined,
-        s3_url: undefined,
-        s3_key: undefined,
-        purged_at: new Date().toISOString(),
-      });
-    }
-
-    await db.query(
-      `UPDATE candidats SET pieces_json = $1 WHERE ref = $2`,
-      [JSON.stringify(sanitizedPieces), candidate.ref]
-    );
-  } catch (e) {
-    console.error('Error sanitizing pieces_json:', e);
-  }
-
-  // 3. Evaluate Storage Deletion Verification
-  // CRITICAL SAFEGUARD: Do not mark deletion as completed (documents_purged = TRUE) until all required storage deletions are verified!
-  const nowIso = new Date().toISOString();
-  const timestampShort = nowIso.replace('T', ' ').substring(0, 19);
-  const history = JSON.parse(candidate.history_json || '[]');
-
-  const isPurgeFullyVerified = failedStorageDeletions.length === 0;
-  const storageVerification = isPurgeFullyVerified
-    ? 'SUCCESS_DELETED_FROM_S3'
-    : 'STORAGE_DELETION_FAILED_RETRY_REQUIRED';
-  const purgeStatus = isPurgeFullyVerified
-    ? 'PURGED'
-    : 'PARTIAL_FAILURE_RETRY_REQUIRED';
-
-  if (isPurgeFullyVerified) {
-    history.unshift({
-      timestamp: timestampShort,
-      author: `${user.name} (${user.business_profile})`,
-      activity_type: 'SENSITIVE_DOCUMENTS_PURGED',
-      details: `Sensitive documents permanently deleted. Reason: ${triggerReason}. Tokens revoked, S3 objects deleted. Student profile & reporting metrics preserved.`,
-    });
-
-    await db.query(
-      `UPDATE candidats SET
-        documents_purged = TRUE,
-        history_json = $1
-       WHERE ref = $2`,
-      [JSON.stringify(history), candidate.ref]
-    );
-  } else {
-    history.unshift({
-      timestamp: timestampShort,
-      author: `${user.name} (${user.business_profile})`,
-      activity_type: 'RETENTION_PURGE_PARTIAL_FAILURE',
-      details: `Document purge attempted but ${failedStorageDeletions.length} S3 storage objects could not be deleted. Storage retry required before completion.`,
-    });
-
-    await db.query(
-      `UPDATE candidats SET
-        documents_purged = FALSE,
-        history_json = $1
-       WHERE ref = $2`,
-      [JSON.stringify(history), candidate.ref]
-    );
-  }
-
-  // 4. Record entry in document_retention_logs
-  await db.query(
-    `INSERT INTO document_retention_logs (
-      student_ref, student_name, trigger_reason, purged_by, purged_at,
-      files_count, files_detail_json, storage_verification, status
-    ) VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, $5, $6, $7, $8)`,
-    [
-      candidate.ref,
-      candidate.full_name,
-      triggerReason,
-      `${user.name} (${user.business_profile})`,
-      purgedFiles.length,
-      JSON.stringify(purgedFiles),
-      storageVerification,
-      purgeStatus,
-    ]
-  );
-
-  // 5. Immutable audit log
-  await db.query(
-    `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
-     VALUES ($1, 'Student Sensitive Document Purge', $2, $3, $4)`,
-    [
-      `${user.name} (${user.business_profile})`,
-      candidate.ref,
-      isPurgeFullyVerified ? 'Succès' : 'Échec Partiel',
-      isPurgeFullyVerified
-        ? `Purged ${purgedFiles.length} sensitive items. Trigger: ${triggerReason}. Storage verified. Notes: ${notes || 'Compliant with 11-month policy'}`
-        : `Partial purge: ${failedStorageDeletions.length} S3 items failed deletion. documents_purged remains FALSE. Retry required.`,
-    ]
-  );
-
-  return {
-    status: purgeStatus,
-    isPurgeFullyVerified,
-    purgedAt: nowIso,
-    filesPurgedCount: purgedFiles.length,
-    filesPurged: purgedFiles,
-    failedStorageDeletions,
-    storageVerification,
-  };
+  return r.rows[0]?.ref || null;
 }

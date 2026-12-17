@@ -50,7 +50,7 @@ export interface CandidateJourney {
   documents_purged: boolean;
   retention_status: string;
   retention_deadline?: string | null;
-  closure_status?: 'CLOSED_COMPLETE' | 'CLOSED_INCOMPLETE' | null;
+  closure_status?: 'CLOSED_COMPLETE' | 'CLOSED_INCOMPLETE' | 'CLOSED_ADMINISTRATIVE' | null;
   closed_at?: string | null;
   // Milestones
   jalons: any[];
@@ -95,6 +95,7 @@ export interface ProgrammeReportSummary {
   active_students_count?: number;
   closed_complete_count?: number;
   closed_incomplete_count?: number;
+  closed_administrative_count?: number;
 }
 
 export async function GET(req: NextRequest) {
@@ -328,6 +329,7 @@ export async function GET(req: NextRequest) {
       active_students_count: activeStudentsCount,
       closed_complete_count: closedCompleteCount,
       closed_incomplete_count: closedIncompleteCount,
+      closed_administrative_count: closedAdministrativeCount,
     } = computeClosureCounts(matchingCandidates, mode, cutoffDate);
 
     const summary: ProgrammeReportSummary = {
@@ -358,6 +360,7 @@ export async function GET(req: NextRequest) {
       active_students_count: activeStudentsCount,
       closed_complete_count: closedCompleteCount,
       closed_incomplete_count: closedIncompleteCount,
+      closed_administrative_count: closedAdministrativeCount,
     };
 
     return NextResponse.json(

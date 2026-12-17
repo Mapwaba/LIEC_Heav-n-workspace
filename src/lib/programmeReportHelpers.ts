@@ -67,9 +67,9 @@ export function evaluateClosureAtCutoff(
   closedAt: string | Date | null | undefined,
   mode: string,
   cutoffDate: Date | null
-): 'CLOSED_COMPLETE' | 'CLOSED_INCOMPLETE' | null {
+): 'CLOSED_COMPLETE' | 'CLOSED_INCOMPLETE' | 'CLOSED_ADMINISTRATIVE' | null {
   const norm = String(closureStatus || '').trim().toUpperCase();
-  if (norm !== 'CLOSED_COMPLETE' && norm !== 'CLOSED_INCOMPLETE') return null;
+  if (norm !== 'CLOSED_COMPLETE' && norm !== 'CLOSED_INCOMPLETE' && norm !== 'CLOSED_ADMINISTRATIVE') return null;
 
   if (mode === 'finalised' && cutoffDate && closedAt) {
     const closedDt = new Date(closedAt);
@@ -84,19 +84,27 @@ export function computeClosureCounts(
   rows: Array<{ closure_status?: string | null; closed_at?: string | Date | null }>,
   mode: string,
   cutoffDate: Date | null
-): { active_students_count: number; closed_complete_count: number; closed_incomplete_count: number } {
+): {
+  active_students_count: number;
+  closed_complete_count: number;
+  closed_incomplete_count: number;
+  closed_administrative_count: number;
+} {
   let active = 0;
   let complete = 0;
   let incomplete = 0;
+  let administrative = 0;
   for (const row of rows) {
     const effective = evaluateClosureAtCutoff(row.closure_status, row.closed_at, mode, cutoffDate);
     if (effective === 'CLOSED_COMPLETE') complete++;
     else if (effective === 'CLOSED_INCOMPLETE') incomplete++;
+    else if (effective === 'CLOSED_ADMINISTRATIVE') administrative++;
     else active++;
   }
   return {
     active_students_count: active,
     closed_complete_count: complete,
     closed_incomplete_count: incomplete,
+    closed_administrative_count: administrative,
   };
 }

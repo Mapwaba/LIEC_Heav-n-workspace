@@ -36,29 +36,33 @@ test('Exact 17 Admission Statuses (incl. Awaiting school-fee deposit), 6 Procedu
   assert.ok(ADMISSION_STATUSES.includes('Application rejected'));
 });
 
-// 2. Qualification prerequisites
+// 2. Qualification prerequisites (Q9: registration & first instalment are read from the database record)
 test('Qualification blocks if any of the 3 mandatory conditions is missing, succeeds when all 3 met', () => {
-  const fail1 = validateLifecycleTransition({}, {
+  const dbReady = { prospect_eligibility_status: 'Eligible', registration_completed: true, first_instalment_paid: true };
+  const fail1 = validateLifecycleTransition({ registration_completed: true, first_instalment_paid: true }, {
     event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
-    eligibilityConfirmed: false, registrationCompleted: true, firstInstalmentVerified: true,
+    eligibilityConfirmed: true,
   });
   assert.equal(fail1.ok, false);
+  assert.deepEqual(fail1.missing, ['eligibility_confirmed']);
 
-  const fail2 = validateLifecycleTransition({}, {
-    event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
-    eligibilityConfirmed: true, registrationCompleted: false, firstInstalmentVerified: true,
-  });
-  assert.equal(fail2.ok, false);
-
-  const fail3 = validateLifecycleTransition({}, {
-    event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
-    eligibilityConfirmed: true, registrationCompleted: true, firstInstalmentVerified: false,
-  });
-  assert.equal(fail3.ok, false);
-
-  const ok = validateLifecycleTransition({}, {
+  // Forged client flags cannot replace missing database values
+  const fail2 = validateLifecycleTransition({ prospect_eligibility_status: 'Eligible', registration_completed: false, first_instalment_paid: true }, {
     event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
     eligibilityConfirmed: true, registrationCompleted: true, firstInstalmentVerified: true,
+  });
+  assert.equal(fail2.ok, false);
+  assert.deepEqual(fail2.missing, ['registration_completed']);
+
+  const fail3 = validateLifecycleTransition({ prospect_eligibility_status: 'Eligible', registration_completed: true, first_instalment_paid: false }, {
+    event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
+    eligibilityConfirmed: true, registrationCompleted: true, firstInstalmentVerified: true,
+  });
+  assert.equal(fail3.ok, false);
+  assert.deepEqual(fail3.missing, ['first_instalment_paid']);
+
+  const ok = validateLifecycleTransition(dbReady, {
+    event: 'QUALIFIED', actorEmail: 'advisor@liec.com', actorRole: 'Secretary', isAdmin: false,
   });
   assert.equal(ok.ok, true);
   assert.equal(ok.nextAdmissionStatus, 'Qualified');
@@ -184,7 +188,10 @@ test('Visa obtained does not auto-close; Close complete requires visa receipt, c
   );
   assert.equal(closeOk.ok, true);
   assert.equal(closeOk.nextProcedureStatus, 'Close complete');
-  assert.equal(closeOk.updates.deletion_due_at, '2026-11-01T10:00:00.000Z'); // +2 months
+  assert.equal(closeOk.updates.closure_status, 'CLOSED_COMPLETE');
+  // D3: the retired 2-month deadline is no longer written on closure (11-month policy lives in /api/retention)
+  assert.equal(closeOk.updates.deletion_due_at, undefined);
+  assert.equal(closeOk.updates.archive_due_at, undefined);
 });
 
 // 8. Incomplete closure (7m archive, 18m deletion from closure), Closed-record protection, Reopening & new 18m clock
@@ -199,8 +206,9 @@ test('Close incomplete: 7m archive, 18m deletion from closure; closed-record pro
   );
   assert.equal(closed1.ok, true);
   assert.equal(closed1.nextProcedureStatus, 'Close incomplete');
-  assert.equal(closed1.updates.archive_due_at, '2026-08-10T12:00:00.000Z'); // +7 months
-  assert.equal(closed1.updates.deletion_due_at, '2027-07-10T12:00:00.000Z'); // +18 months from closure
+  // D3: retired 7/18-month deadlines are no longer written
+  assert.equal(closed1.updates.archive_due_at, undefined);
+  assert.equal(closed1.updates.deletion_due_at, undefined);
 
   // Closed-record read-only protection
   assert.equal(isRecordClosed(closed1.updates), true);
@@ -225,7 +233,16 @@ test('Close incomplete: 7m archive, 18m deletion from closure; closed-record pro
   });
   assert.equal(reopened.ok, true);
   assert.equal(reopened.nextProcedureStatus, 'In progress');
-  assert.equal(reopened.updates.deletion_due_at, null);
+  // D1 partial reopen: closure cleared, record opened for correction only
+  assert.equal(reopened.updates.closure_status, null);
+  assert.equal(reopened.updates.reopened_for_correction, true);
+
+  // While reopened for correction, lifecycle progression is blocked; a new closure is allowed
+  const progression = validateLifecycleTransition(reopened.updates, {
+    event: 'CAMPUS_FRANCE_SUBMITTED', actorEmail: 'adv@liec.com', actorRole: 'Secretary', isAdmin: false,
+  });
+  assert.equal(progression.ok, false);
+  assert.equal(progression.code, 'REOPENED_FOR_CORRECTION');
 
   // Subsequent incomplete closure starts a brand new 18-month clock
   const t2 = new Date('2026-05-15T12:00:00Z');
@@ -234,7 +251,9 @@ test('Close incomplete: 7m archive, 18m deletion from closure; closed-record pro
     closingCode: 'Closed by advisor', closingNotes: 'Student discontinued after reopening.', now: t2,
   });
   assert.equal(closed2.ok, true);
-  assert.equal(closed2.updates.deletion_due_at, '2027-11-15T12:00:00.000Z'); // +18 months from t2
+  assert.equal(closed2.updates.closure_status, 'CLOSED_INCOMPLETE');
+  assert.equal(closed2.updates.reopened_for_correction, false);
+  assert.equal(closed2.updates.deletion_due_at, undefined);
 });
 
 // 9. Application rejected vs Dropped / cancelled (distinct, 2-month retention) & DRC legal safeguard
