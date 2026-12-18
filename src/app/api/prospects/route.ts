@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { validateProspectPromotion } from '@/lib/prospectPromotionGuard';
-import { getDb } from '../../../lib/db';
+import { getDb, withTransaction } from '../../../lib/db';
 import { authenticateServerRequest, canAssignAdvisor, canPerformManualStatusOverride, canVerifyFinancialPayments, canManageProspects } from '../../../lib/rbac';
 import { sendAdvisorAssignmentEmail } from '../../../lib/emailService';
 import {
@@ -605,43 +605,54 @@ export async function PATCH(req: NextRequest) {
       const pId = Number(id);
       if (!pId) return NextResponse.json({ error: 'Valid prospect ID is required.' }, { status: 400 });
 
+      const authResult = await authenticateServerRequest(req, db).catch(() => ({ success: false, user: null }));
+      const authUser = authResult.success ? (authResult as any).user : null;
+
       const method = (body.contact_method || 'telephone').trim();
       const outcome = (body.contact_outcome || 'Reachable / Interested').trim();
       const notes = (body.notes || '').trim();
       const contactDate = body.contact_date || new Date().toISOString();
-      const author = body.actor || 'Barthelemy MAPWABA NTORO';
+      const authorName = (body.actor || authUser?.name || 'Barthelemy MAPWABA NTORO').trim();
+      const authorEmail = authUser?.email || null;
+      const authorRole = authUser?.business_profile || authUser?.role || 'Staff';
 
-      const updateRes = await db.query(
-        `UPDATE prospects SET
-          stage = 'premier_contact',
-          first_contact_date = $1,
-          first_contact_method = $2,
-          first_contact_outcome = $3,
-          first_contact_notes = $4,
-          badge_text = 'Contact Établi',
-          badge_tone = 'amber',
-          meta_right = 'Éligibilité à évaluer',
-          meta_right_tone = 'amber'
-         WHERE id = $5
-         RETURNING *`,
-        [contactDate, method, outcome, notes, pId]
-      );
+      const p = await withTransaction(db, async (tx) => {
+        const updateRes = await tx.query(
+          `UPDATE prospects SET
+            stage = 'premier_contact',
+            first_contact_date = $1,
+            first_contact_method = $2,
+            first_contact_outcome = $3,
+            first_contact_notes = $4,
+            badge_text = 'Contact Établi',
+            badge_tone = 'amber',
+            meta_right = 'Éligibilité à évaluer',
+            meta_right_tone = 'amber'
+           WHERE id = $5
+           RETURNING *`,
+          [contactDate, method, outcome, notes, pId]
+        );
 
-      const p = updateRes.rows[0];
+        const updated = updateRes.rows[0];
+        if (!updated) return null;
+
+        // Record note in prospect_notes table
+        const logNote = `[PREMIER CONTACT] Méthode: ${method}. Résultat: ${outcome}.${notes ? ` Notes: ${notes}` : ''}`;
+        await tx.query(
+          `INSERT INTO prospect_notes (prospect_id, author_name, author_email, author_role, content) VALUES ($1, $2, $3, $4, $5)`,
+          [pId, authorName, authorEmail, authorRole, logNote]
+        );
+
+        await tx.query(
+          `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
+           VALUES ($1, 'Enregistrement Premier Contact', $2, 'Succès', $3)`,
+          [authorName, `PROSPECT-${pId}`, `Contact via ${method} - ${outcome}`]
+        );
+
+        return updated;
+      });
+
       if (!p) return NextResponse.json({ error: 'Prospect not found.' }, { status: 404 });
-
-      // Record note in prospect_notes table
-      const logNote = `[PREMIER CONTACT] Méthode: ${method}. Résultat: ${outcome}.${notes ? ` Notes: ${notes}` : ''}`;
-      await db.query(
-        `INSERT INTO prospect_notes (prospect_id, author, content) VALUES ($1, $2, $3)`,
-        [pId, author, logNote]
-      );
-
-      await db.query(
-        `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
-         VALUES ($1, 'Enregistrement Premier Contact', $2, 'Succès', $3)`,
-        [author, `PROSPECT-${pId}`, `Contact via ${method} - ${outcome}`]
-      );
 
       return NextResponse.json({ ok: true, prospect: p, message: 'First contact recorded successfully.' });
     }
@@ -650,9 +661,14 @@ export async function PATCH(req: NextRequest) {
       const pId = Number(id);
       if (!pId) return NextResponse.json({ error: 'Valid prospect ID is required.' }, { status: 400 });
 
+      const authResult = await authenticateServerRequest(req, db).catch(() => ({ success: false, user: null }));
+      const authUser = authResult.success ? (authResult as any).user : null;
+
       const eligibilityStatus = (body.eligibility_status || 'Pending Review').trim();
       const notes = (body.notes || '').trim();
-      const assessedBy = (body.assessed_by || 'Barthelemy MAPWABA NTORO').trim();
+      const assessedBy = (body.assessed_by || authUser?.name || 'Barthelemy MAPWABA NTORO').trim();
+      const authorEmail = authUser?.email || null;
+      const authorRole = authUser?.business_profile || authUser?.role || 'Staff';
 
       if ((eligibilityStatus === 'Not Eligible' || eligibilityStatus === 'Rejected') && !notes) {
         return NextResponse.json(
@@ -664,10 +680,8 @@ export async function PATCH(req: NextRequest) {
       const badgeTone = eligibilityStatus === 'Eligible' ? 'mint' : eligibilityStatus === 'Not Eligible' || eligibilityStatus === 'Rejected' ? 'urgent' : 'amber';
       const badgeText = eligibilityStatus === 'Eligible' ? 'Éligible LIEC' : eligibilityStatus === 'Not Eligible' || eligibilityStatus === 'Rejected' ? 'Non Éligible' : 'Éligibilité en cours';
 
-      await db.query('BEGIN');
-      let p: any = null;
-      try {
-        const updateRes = await db.query(
+      const p = await withTransaction(db, async (tx) => {
+        const updateRes = await tx.query(
           `UPDATE prospects SET
             stage = 'diagnostic',
             eligibility_status = $1,
@@ -692,41 +706,38 @@ export async function PATCH(req: NextRequest) {
           ]
         );
 
-        p = updateRes.rows[0];
-        if (!p) {
-          await db.query('ROLLBACK');
-          return NextResponse.json({ error: 'Prospect not found.' }, { status: 404 });
-        }
+        const updated = updateRes.rows[0];
+        if (!updated) return null;
 
         // Synchronize with matching demande
-        if (p.full_name) {
-          await db.query(
+        if (updated.full_name) {
+          await tx.query(
             `UPDATE demandes SET
                eligibility_status = $1,
                eligibility_notes = $2,
                eligibility_assessed_by = $3,
                eligibility_date = CURRENT_TIMESTAMP
              WHERE LOWER(full_name) = LOWER($4)`,
-            [eligibilityStatus, notes, assessedBy, p.full_name]
+            [eligibilityStatus, notes, assessedBy, updated.full_name]
           );
         }
 
         const logNote = `[BILAN ÉLIGIBILITÉ] Statut: ${eligibilityStatus}. Évaluateur: ${assessedBy}.${notes ? ` Justification: ${notes}` : ''}`;
-        await db.query(
-          `INSERT INTO prospect_notes (prospect_id, author, content) VALUES ($1, $2, $3)`,
-          [pId, assessedBy, logNote]
+        await tx.query(
+          `INSERT INTO prospect_notes (prospect_id, author_name, author_email, author_role, content) VALUES ($1, $2, $3, $4, $5)`,
+          [pId, assessedBy, authorEmail, authorRole, logNote]
         );
 
-        await db.query(
+        await tx.query(
           `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
            VALUES ($1, 'Évaluation Éligibilité Prospect', $2, 'Succès', $3)`,
           [assessedBy, `PROSPECT-${pId}`, `Statut: ${eligibilityStatus}${notes ? ` | Notes: ${notes}` : ''}`]
         );
-        await db.query('COMMIT');
-      } catch (txErr) {
-        await db.query('ROLLBACK');
-        throw txErr;
-      }
+
+        return updated;
+      });
+
+      if (!p) return NextResponse.json({ error: 'Prospect not found.' }, { status: 404 });
 
       return NextResponse.json({ ok: true, prospect: p, message: 'Eligibility assessment recorded successfully.' });
     }
