@@ -1,12 +1,17 @@
 import type { DBClient } from './db';
 
-export type SecondInstalmentReminderType = 'FIRST_REMINDER_DAY_25' | 'SECOND_REMINDER_DAY_45';
+export type SecondInstalmentReminderType =
+  | 'FIRST_REMINDER_DAY_25'
+  | 'SECOND_REMINDER_DAY_45'
+  | 'ADVISOR_ESCALATION_DAY_55';
 
 export type ReminderDeliveryStatus =
   | 'SCHEDULED'
   | 'SENDING'
   | 'SENT'
   | 'SUPPRESSED_PAID'
+  | 'SUPPRESSED_OVERDUE_SUPERSEDED'
+  | 'REQUIRES_ADMIN_REVIEW'
   | 'FAILED_RETRYABLE'
   | 'FAILED_PERMANENT';
 
@@ -15,6 +20,7 @@ export interface ReminderScheduleDates {
   finalDueAt: Date;
   firstReminderAt: Date;
   secondReminderAt: Date;
+  advisorEscalationAt: Date;
 }
 
 export interface ReminderEmailSenderInput {
@@ -53,8 +59,9 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /**
  * Computes exact UTC calendar-day schedule from first-instalment validation:
  * - Final instalment due date: +30 calendar days
- * - First reminder:            +25 calendar days
- * - Second reminder:           +45 calendar days (+15 days after due date)
+ * - First reminder:            +25 calendar days (5 days before due date)
+ * - Second reminder:           +45 calendar days (15 days after due date)
+ * - Advisor escalation:        +55 calendar days (10 days after second reminder)
  */
 export function computeSecondInstalmentSchedule(validatedAt: Date | string): ReminderScheduleDates {
   const base = typeof validatedAt === 'string' ? new Date(validatedAt) : new Date(validatedAt.getTime());
@@ -66,36 +73,124 @@ export function computeSecondInstalmentSchedule(validatedAt: Date | string): Rem
     finalDueAt: new Date(base.getTime() + 30 * DAY_MS),
     firstReminderAt: new Date(base.getTime() + 25 * DAY_MS),
     secondReminderAt: new Date(base.getTime() + 45 * DAY_MS),
+    advisorEscalationAt: new Date(base.getTime() + 55 * DAY_MS),
   };
 }
 
 /**
- * Extracts and validates registered student & parent email addresses without fabricating or substituting.
+ * Resolves registered student & parent email addresses according to owner rules:
+ * - Valid student + valid parent -> [student, parent] (deduplicated)
+ * - Valid student + missing/invalid parent -> [student] (NOT an error)
+ * - Missing/invalid student -> blocked (studentEmailValid = false, recipients = [])
+ * Never fabricates or substitutes email addresses.
  */
 export function resolveRegisteredRecipients(record: {
   email?: string | null;
   parent_email?: string | null;
-}): { recipients: string[]; invalidAddresses: string[] } {
-  const raw = [record.email, record.parent_email]
-    .map((v) => String(v || '').trim())
-    .filter((v) => v.length > 0);
+}): {
+  studentEmailValid: boolean;
+  recipients: string[];
+  invalidStudentEmail: string | null;
+  missingParentEmail: boolean;
+} {
+  const studentRaw = String(record.email || '').trim();
+  const parentRaw = String(record.parent_email || '').trim();
 
-  const seen = new Set<string>();
-  const recipients: string[] = [];
-  const invalidAddresses: string[] = [];
-
-  for (const addr of raw) {
-    const lower = addr.toLowerCase();
-    if (!EMAIL_REGEX.test(addr)) {
-      invalidAddresses.push(addr);
-      continue;
-    }
-    if (!seen.has(lower)) {
-      seen.add(lower);
-      recipients.push(addr);
-    }
+  if (!studentRaw || !EMAIL_REGEX.test(studentRaw)) {
+    return {
+      studentEmailValid: false,
+      recipients: [],
+      invalidStudentEmail: studentRaw || null,
+      missingParentEmail: !parentRaw || !EMAIL_REGEX.test(parentRaw),
+    };
   }
-  return { recipients, invalidAddresses };
+
+  const recipients: string[] = [studentRaw];
+  const parentValid = Boolean(parentRaw && EMAIL_REGEX.test(parentRaw));
+  if (parentValid && parentRaw.toLowerCase() !== studentRaw.toLowerCase()) {
+    recipients.push(parentRaw);
+  }
+
+  return {
+    studentEmailValid: true,
+    recipients,
+    invalidStudentEmail: null,
+    missingParentEmail: !parentValid,
+  };
+}
+
+/**
+ * Builds the Day-55 Advisor Escalation notification asking the assigned advisor
+ * to organise a follow-up call with the parent regarding the outstanding final instalment.
+ */
+export function buildAdvisorEscalationEmail(params: {
+  studentRef: string;
+  studentName: string;
+  advisorName: string;
+  firstValidatedAt: Date | string;
+  finalDueAt: Date | string;
+  secondReminderAt: Date | string;
+  parentFullName?: string | null;
+  parentPhone?: string | null;
+  parentEmail?: string | null;
+}): { subject: string; html: string; text: string } {
+  const fmt = (d: Date | string) =>
+    (typeof d === 'string' ? new Date(d) : d).toISOString().slice(0, 10);
+  const valIso = fmt(params.firstValidatedAt);
+  const dueIso = fmt(params.finalDueAt);
+  const rem2Iso = fmt(params.secondReminderAt);
+  const parentName = (params.parentFullName || '').trim() || 'Not registered';
+  const parentPhone = (params.parentPhone || '').trim() || 'Not registered';
+  const parentEmail = (params.parentEmail || '').trim() || 'Not registered';
+
+  const subject = `[LIEC Heav'n] Action Required (Day 55 Escalation) — Follow-Up Call for ${params.studentName} (${params.studentRef})`;
+  const text = [
+    `LIEC Heav'n — Day 55 Final Instalment Advisor Escalation`,
+    ``,
+    `Assigned Advisor: ${params.advisorName}`,
+    `Student: ${params.studentName} (${params.studentRef})`,
+    `First Instalment Validated: ${valIso}`,
+    `Final Instalment Due Date: ${dueIso}`,
+    `Second Reminder Date: ${rem2Iso}`,
+    `Payment Status: Second & final instalment remains UNPAID`,
+    ``,
+    `Required Action:`,
+    `No further automated payment reminder emails will be sent to the student or parent. Please contact the parent directly and organise a follow-up call regarding the outstanding final instalment.`,
+    ``,
+    `Registered Parent Contact Information:`,
+    `- Name: ${parentName}`,
+    `- Phone: ${parentPhone}`,
+    `- Email: ${parentEmail}`,
+    ``,
+    `LIEC Heav'n — Automated Finance & Advisory Escalation`,
+  ].join('\n');
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; color: #092342; line-height: 1.5; max-width: 600px;">
+      <h2 style="color: #b45309; margin-bottom: 8px;">LIEC Heav’n — Day 55 Final Instalment Advisor Escalation</h2>
+      <p style="margin: 4px 0;"><strong>Assigned Advisor:</strong> ${params.advisorName}</p>
+      <p style="margin: 4px 0;"><strong>Student:</strong> ${params.studentName} (${params.studentRef})</p>
+      <p style="margin: 4px 0;"><strong>First Instalment Validated:</strong> ${valIso}</p>
+      <p style="margin: 4px 0;"><strong>Final Instalment Due Date:</strong> ${dueIso}</p>
+      <p style="margin: 4px 0;"><strong>Second Reminder Date:</strong> ${rem2Iso}</p>
+      <p style="margin: 4px 0;"><strong>Outstanding Payment Status:</strong> Second &amp; final instalment remains UNPAID</p>
+      <p style="margin-top: 16px;">
+        <strong>Required Action:</strong> No further automated payment reminder emails will be sent to the student or parent.
+        Please contact the parent directly and organise a follow-up call concerning the outstanding final instalment.
+      </p>
+      <div style="margin-top: 14px; padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+        <strong>Registered Parent Contact Information</strong><br/>
+        Name: ${parentName}<br/>
+        Phone: ${parentPhone}<br/>
+        Email: ${parentEmail}
+      </div>
+      <p style="font-size: 12px; color: #64748b; margin-top: 20px;">
+        LIEC Heav’n — Automated Finance &amp; Advisory Escalation
+      </p>
+    </div>
+  `.trim();
+
+  return { subject, html, text };
 }
 
 /**
@@ -217,6 +312,7 @@ export async function scheduleSecondInstalmentReminders(
   const rows: Array<{ type: SecondInstalmentReminderType; scheduledFor: Date }> = [
     { type: 'FIRST_REMINDER_DAY_25', scheduledFor: schedule.firstReminderAt },
     { type: 'SECOND_REMINDER_DAY_45', scheduledFor: schedule.secondReminderAt },
+    { type: 'ADVISOR_ESCALATION_DAY_55', scheduledFor: schedule.advisorEscalationAt },
   ];
 
   let inserted = 0;
@@ -259,6 +355,7 @@ export async function processDueSecondInstalmentReminders(
   recovered: number;
   sent: number;
   suppressed: number;
+  adminReviewRequired: number;
   failedRetryable: number;
   failedPermanent: number;
 }> {
@@ -324,6 +421,7 @@ export async function processDueSecondInstalmentReminders(
   const recovered = claimedRows.filter((r) => Number(r.recovery_count) > 0 && Number(r.attempts) > 1).length;
   let sent = 0;
   let suppressed = 0;
+  let adminReviewRequired = 0;
   let failedRetryable = 0;
   let failedPermanent = exhaustedAbandoned;
 
@@ -351,19 +449,140 @@ export async function processDueSecondInstalmentReminders(
       continue;
     }
 
-    // 2b. Resolve registered student & parent email addresses from candidats
-    const candRes = await db.query<{ email?: string | null; parent_email?: string | null; full_name?: string | null }>(
-      `SELECT email, parent_email, full_name FROM public.candidats WHERE ref = $1 LIMIT 1`,
+    const candRes = await db.query<{
+      email?: string | null;
+      parent_email?: string | null;
+      parent_full_name?: string | null;
+      parent_phone?: string | null;
+      adviser?: string | null;
+      full_name?: string | null;
+    }>(
+      `SELECT email, parent_email, parent_full_name, parent_phone, adviser, full_name
+       FROM public.candidats WHERE ref = $1 LIMIT 1`,
       [rem.student_ref]
     );
     const cand = candRes.rows[0] || {};
-    const { recipients, invalidAddresses } = resolveRegisteredRecipients(cand);
+    const idempotencyKey =
+      rem.idempotency_key || buildReminderIdempotencyKey(rem.student_ref, rem.reminder_type as SecondInstalmentReminderType);
 
-    if (recipients.length === 0) {
-      const errMsg =
-        invalidAddresses.length > 0
-          ? `No valid recipient email addresses (invalid: ${invalidAddresses.join(', ')})`
-          : 'No registered student or parent email address found on candidate record.';
+    // 2b. Day-55 Advisor Escalation (never sends a student/parent payment email)
+    if (rem.reminder_type === 'ADVISOR_ESCALATION_DAY_55') {
+      const advisorName = String(cand.adviser || '').trim();
+      let advisorEmail: string | null = null;
+      if (advisorName) {
+        if (EMAIL_REGEX.test(advisorName)) {
+          advisorEmail = advisorName;
+        } else {
+          const hasUsers = await db.query<{ exists: boolean }>(
+            `SELECT to_regclass('public.users') IS NOT NULL AS exists`
+          );
+          if (hasUsers.rows[0]?.exists) {
+            const uRes = await db.query<{ email: string | null }>(
+              `SELECT email FROM public.users
+               WHERE (LOWER(name) = LOWER($1) OR LOWER(email) = LOWER($1))
+               LIMIT 1`,
+              [advisorName]
+            );
+            const foundEmail = String(uRes.rows[0]?.email || '').trim();
+            if (EMAIL_REGEX.test(foundEmail)) advisorEmail = foundEmail;
+          }
+        }
+      }
+
+      if (!advisorName || !advisorEmail) {
+        const errMsg = advisorName
+          ? `Assigned advisor "${advisorName}" has no resolvable email; administrative review required.`
+          : 'No assigned advisor found on student record; administrative review required.';
+        await db.query(
+          `UPDATE public.second_instalment_reminders
+           SET status = 'REQUIRES_ADMIN_REVIEW',
+               lease_expires_at = NULL,
+               recipients_json = '[]'::jsonb,
+               last_error = $1,
+               updated_at = $2
+           WHERE id = $3`,
+          [errMsg, nowIso, rem.id]
+        );
+        await db.query(
+          `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
+           VALUES ('System (Reminder Cron)', 'SECOND_INSTALMENT_ESCALATION_ADMIN_REVIEW', $1, 'Revue Requise', $2)`,
+          [rem.student_ref, errMsg]
+        ).catch(() => {});
+        adminReviewRequired++;
+        continue;
+      }
+
+      const secondReminderDate = new Date(new Date(rem.first_instalment_validated_at).getTime() + 45 * DAY_MS);
+      const escEmail = buildAdvisorEscalationEmail({
+        studentRef: rem.student_ref,
+        studentName: cand.full_name || rem.student_name,
+        advisorName,
+        firstValidatedAt: rem.first_instalment_validated_at,
+        finalDueAt: rem.final_instalment_due_at,
+        secondReminderAt: secondReminderDate,
+        parentFullName: cand.parent_full_name,
+        parentPhone: cand.parent_phone,
+        parentEmail: cand.parent_email,
+      });
+
+      let escRes: ReminderEmailSenderResult;
+      try {
+        escRes = await deps.sendReminderEmail({
+          to: [advisorEmail],
+          subject: escEmail.subject,
+          html: escEmail.html,
+          text: escEmail.text,
+          idempotencyKey,
+        });
+      } catch (err: any) {
+        escRes = { success: false, error: err?.message || 'Advisor escalation delivery failed' };
+      }
+
+      if (escRes.success) {
+        await db.query(
+          `UPDATE public.second_instalment_reminders
+           SET status = 'SENT',
+               sent_at = $1,
+               lease_expires_at = NULL,
+               recipients_json = $2::jsonb,
+               provider_message_id = $3,
+               last_error = NULL,
+               updated_at = $1
+           WHERE id = $4`,
+          [nowIso, JSON.stringify([advisorEmail]), escRes.messageId || null, rem.id]
+        );
+        await db.query(
+          `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
+           VALUES ('System (Reminder Cron)', 'SECOND_INSTALMENT_ADVISOR_ESCALATED', $1, 'Succès', $2)`,
+          [rem.student_ref, `Day-55 escalation sent to advisor ${advisorName} (${advisorEmail}).`]
+        ).catch(() => {});
+        sent++;
+      } else {
+        const nextStatus: ReminderDeliveryStatus =
+          Number(rem.attempts) >= Number(rem.max_attempts) ? 'FAILED_PERMANENT' : 'FAILED_RETRYABLE';
+        await db.query(
+          `UPDATE public.second_instalment_reminders
+           SET status = $1,
+               lease_expires_at = NULL,
+               recipients_json = $2::jsonb,
+               last_error = $3,
+               updated_at = $4
+           WHERE id = $5`,
+          [nextStatus, JSON.stringify([advisorEmail]), escRes.error || 'Advisor escalation failed', nowIso, rem.id]
+        );
+        if (nextStatus === 'FAILED_PERMANENT') failedPermanent++;
+        else failedRetryable++;
+      }
+      continue;
+    }
+
+    // 2c. Day-25 / Day-45 Student & Parent Email Reminders
+    const { studentEmailValid, recipients, invalidStudentEmail } = resolveRegisteredRecipients(cand);
+
+    if (!studentEmailValid || recipients.length === 0) {
+      const errMsg = invalidStudentEmail
+        ? `Invalid registered student email address (${invalidStudentEmail}); reminder not sent.`
+        : 'Missing registered student email address; reminder not sent.';
       await db.query(
         `UPDATE public.second_instalment_reminders
          SET status = 'FAILED_PERMANENT',
@@ -378,16 +597,12 @@ export async function processDueSecondInstalmentReminders(
       continue;
     }
 
-    // 2c. Send single email addressed to both registered parent & student emails
-    // Reuses the stable per-reminder idempotency_key so retries/recoveries are deduplicated by Resend.
     const emailContent = buildSecondInstalmentReminderEmail({
       studentRef: rem.student_ref,
       studentName: cand.full_name || rem.student_name,
       reminderType: rem.reminder_type as SecondInstalmentReminderType,
       finalDueAt: rem.final_instalment_due_at,
     });
-    const idempotencyKey =
-      rem.idempotency_key || buildReminderIdempotencyKey(rem.student_ref, rem.reminder_type as SecondInstalmentReminderType);
 
     let sendRes: ReminderEmailSenderResult;
     try {
@@ -410,16 +625,10 @@ export async function processDueSecondInstalmentReminders(
              lease_expires_at = NULL,
              recipients_json = $2::jsonb,
              provider_message_id = $3,
-             last_error = $4,
+             last_error = NULL,
              updated_at = $1
-         WHERE id = $5`,
-        [
-          nowIso,
-          JSON.stringify(recipients),
-          sendRes.messageId || null,
-          invalidAddresses.length > 0 ? `Skipped invalid address(es): ${invalidAddresses.join(', ')}` : null,
-          rem.id,
-        ]
+         WHERE id = $4`,
+        [nowIso, JSON.stringify(recipients), sendRes.messageId || null, rem.id]
       );
       await db.query(
         `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
@@ -450,6 +659,7 @@ export async function processDueSecondInstalmentReminders(
     recovered,
     sent,
     suppressed,
+    adminReviewRequired,
     failedRetryable,
     failedPermanent,
   };

@@ -73,6 +73,18 @@ reminder_rows AS (
     'sir:' || TRIM(student_ref) || ':SECOND_REMINDER_DAY_45' AS idempotency_key,
     source_payment_ref
   FROM eligible_students
+  UNION ALL
+  SELECT
+    student_ref,
+    student_name,
+    'ADVISOR_ESCALATION_DAY_55'::VARCHAR(32) AS reminder_type,
+    first_validated_at,
+    first_validated_at + INTERVAL '30 days' AS final_due_at,
+    first_validated_at + INTERVAL '55 days' AS scheduled_for,
+    'SCHEDULED' AS initial_status,
+    'sir:' || TRIM(student_ref) || ':ADVISOR_ESCALATION_DAY_55' AS idempotency_key,
+    source_payment_ref
+  FROM eligible_students
 )
 INSERT INTO public.second_instalment_reminders (
   student_ref,
