@@ -86,7 +86,7 @@ export default function DemandesScreen({
   const [countryFilter, setCountryFilter] = useState('All (DRC & Congo-Brazzaville)');
   const [serviceFilter, setServiceFilter] = useState('All 6 Lyon Partner Schools');
   const [statusFilter, setStatusFilter] = useState('All');
-  const [periodFilter, setPeriodFilter] = useState<'30d' | '7d' | '90d' | 'month' | 'prev_month' | 'year' | 'all'>('all');
+  const [periodFilter, setPeriodFilter] = useState<'30d' | '7d' | '90d' | 'month' | 'prev_month' | 'year' | 'all'>('30d');
   const [intakeFilter, setIntakeFilter] = useState('All');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -624,7 +624,7 @@ export default function DemandesScreen({
     (countryFilter !== 'All (DRC & Congo-Brazzaville)' ? 1 : 0) +
     (serviceFilter !== 'All 6 Lyon Partner Schools' ? 1 : 0) +
     (statusFilter !== 'All' ? 1 : 0) +
-    (periodFilter !== 'all' ? 1 : 0) +
+    (periodFilter !== '30d' ? 1 : 0) +
     (intakeFilter !== 'All' ? 1 : 0);
 
   const handleRefreshClick = async () => {
@@ -642,7 +642,7 @@ export default function DemandesScreen({
     setCountryFilter('All (DRC & Congo-Brazzaville)');
     setServiceFilter('All 6 Lyon Partner Schools');
     setStatusFilter('All');
-    setPeriodFilter('all');
+    setPeriodFilter('30d');
     setIntakeFilter('All');
     setShowAdvancedFilters(false);
     onNotify(isEn ? 'All filters reset to defaults.' : 'Tous les filtres ont été réinitialisés.');
