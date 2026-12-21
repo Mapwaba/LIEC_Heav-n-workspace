@@ -1038,19 +1038,21 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    const isQualifiedStage = stage === 'qualifie';
     await db.query(
       `UPDATE prospects SET
         stage = $1,
         badge_text = $2,
         badge_tone = $3,
-        qualification_completed = CASE WHEN $1 = 'qualifie' THEN TRUE ELSE qualification_completed END,
-        qualification_date = CASE WHEN $1 = 'qualifie' AND qualification_date IS NULL THEN CURRENT_TIMESTAMP ELSE qualification_date END
+        qualification_completed = CASE WHEN $5::boolean THEN TRUE ELSE qualification_completed END,
+        qualification_date = CASE WHEN $5::boolean AND qualification_date IS NULL THEN CURRENT_TIMESTAMP ELSE qualification_date END
        WHERE id = $4`,
       [
         stage,
-        stage === 'qualifie' ? 'Qualifié CRM' : stage === 'diagnostic' ? 'Éligibilité' : stage === 'premier_contact' ? 'Contact Établi' : 'Nouveau Lead',
-        stage === 'qualifie' ? 'gold' : stage === 'diagnostic' ? 'amber' : 'mint',
+        isQualifiedStage ? 'Qualifié CRM' : stage === 'diagnostic' ? 'Éligibilité' : stage === 'premier_contact' ? 'Contact Établi' : 'Nouveau Lead',
+        isQualifiedStage ? 'gold' : stage === 'diagnostic' ? 'amber' : 'mint',
         id,
+        isQualifiedStage,
       ]
     );
     await db.query(
