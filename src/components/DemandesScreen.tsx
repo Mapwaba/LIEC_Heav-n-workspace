@@ -86,7 +86,7 @@ export default function DemandesScreen({
   const [countryFilter, setCountryFilter] = useState('All (DRC & Congo-Brazzaville)');
   const [serviceFilter, setServiceFilter] = useState('All 6 Lyon Partner Schools');
   const [statusFilter, setStatusFilter] = useState('All');
-  const [periodFilter, setPeriodFilter] = useState<'30d' | '7d' | '90d' | 'month' | 'prev_month' | 'year' | 'all'>('30d');
+  const [periodFilter, setPeriodFilter] = useState<'30d' | '7d' | '90d' | 'month' | 'prev_month' | 'year' | 'all'>('all');
   const [intakeFilter, setIntakeFilter] = useState('All');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -519,6 +519,7 @@ export default function DemandesScreen({
     switch (s) {
       case 'New':
       case 'Nouvelle':
+      case 'Nouveau':
         return (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#dcfce7] px-2.5 py-1 text-[10.5px] font-bold text-[#0c685a]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#10b981]" />
@@ -578,7 +579,7 @@ export default function DemandesScreen({
   const totalCount = safeDemandes.length;
   const newCount = safeDemandes.filter((d) => {
     const s = String(d.status || '').toLowerCase();
-    return s === 'new' || s === 'nouvelle';
+    return s === 'new' || s === 'nouvelle' || s === 'nouveau';
   }).length;
 
   const toQualifyCount = safeDemandes.filter((d) => {
@@ -608,7 +609,7 @@ export default function DemandesScreen({
     };
     safeDemandes.forEach((d) => {
       const s = String(d.status || '').toLowerCase();
-      if (s === 'new' || s === 'nouvelle') counts['New']++;
+      if (s === 'new' || s === 'nouvelle' || s === 'nouveau') counts['New']++;
       else if (s === 'to contact' || s === 'à contacter') counts['To Contact']++;
       else if (s === 'in progress' || s === 'en cours') counts['In Progress']++;
       else if (s === 'awaiting info' || s === 'attente infos') counts['Awaiting Info']++;
@@ -623,7 +624,7 @@ export default function DemandesScreen({
     (countryFilter !== 'All (DRC & Congo-Brazzaville)' ? 1 : 0) +
     (serviceFilter !== 'All 6 Lyon Partner Schools' ? 1 : 0) +
     (statusFilter !== 'All' ? 1 : 0) +
-    (periodFilter !== '30d' ? 1 : 0) +
+    (periodFilter !== 'all' ? 1 : 0) +
     (intakeFilter !== 'All' ? 1 : 0);
 
   const handleRefreshClick = async () => {
@@ -641,7 +642,7 @@ export default function DemandesScreen({
     setCountryFilter('All (DRC & Congo-Brazzaville)');
     setServiceFilter('All 6 Lyon Partner Schools');
     setStatusFilter('All');
-    setPeriodFilter('30d');
+    setPeriodFilter('all');
     setIntakeFilter('All');
     setShowAdvancedFilters(false);
     onNotify(isEn ? 'All filters reset to defaults.' : 'Tous les filtres ont été réinitialisés.');
@@ -1221,7 +1222,7 @@ export default function DemandesScreen({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="rounded-xl bg-[#6ee7b7] px-3 py-1 text-[11px] font-extrabold text-[#064e3b] leading-tight">
-                  {selectedDemande.status === 'New' || selectedDemande.status === 'Nouvelle'
+                  {selectedDemande.status === 'New' || selectedDemande.status === 'Nouvelle' || selectedDemande.status === 'Nouveau'
                     ? 'New Application'
                     : selectedDemande.status || 'Active'}
                 </span>
@@ -1423,7 +1424,9 @@ export default function DemandesScreen({
                 <div className="grid grid-cols-12 gap-2">
                   <span className="col-span-4 text-slate-400 font-medium">Current Level</span>
                   <span className="col-span-8 font-semibold text-slate-700">
-                    {selectedDemande.current_level || '-'}
+                    {isEn && selectedDemande.current_level === 'Candidat en ligne'
+                      ? 'Online Applicant'
+                      : selectedDemande.current_level || '-'}
                   </span>
                 </div>
 

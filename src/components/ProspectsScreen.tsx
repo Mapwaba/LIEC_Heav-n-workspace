@@ -95,6 +95,13 @@ const formatProspectBadge = (badge: string) => {
   const trimmed = badge.trim();
   const lower = trimmed.toLowerCase();
   if (lower === 'nouveau web' || lower === 'nouveau' || lower === 'new web') return 'New Web';
+  if (lower === 'nouveau lead') return 'New Lead';
+  if (lower === 'contact établi' || lower === 'contact etabli') return 'Contact Established';
+  if (lower === 'éligibilité en cours' || lower === 'eligibilité en cours' || lower === 'eligibilite en cours') return 'Eligibility in Review';
+  if (lower === 'éligible liec' || lower === 'eligible liec') return 'Eligible LIEC';
+  if (lower === 'non éligible' || lower === 'non eligible') return 'Not Eligible';
+  if (lower === 'qualifié crm' || lower === 'qualifie crm') return 'Qualified CRM';
+  if (lower === 'qualifié' || lower === 'qualifie') return 'Qualified';
   if (lower === "aujourd'hui" || lower === 'aujourd’hui' || lower === 'auj.' || lower === 'auj' || lower === 'today') return 'Today';
   return badge;
 };
