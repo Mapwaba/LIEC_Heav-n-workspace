@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS public.second_instalment_reminders (
     -- SCHEDULED | SENDING | SENT | SUPPRESSED_PAID | FAILED_RETRYABLE | FAILED_PERMANENT
   attempts INTEGER NOT NULL DEFAULT 0,
   max_attempts INTEGER NOT NULL DEFAULT 5,
+  recovery_count INTEGER NOT NULL DEFAULT 0,
+  idempotency_key VARCHAR(128) NOT NULL,
+  claimed_at TIMESTAMPTZ,
+  lease_expires_at TIMESTAMPTZ,
+  claimed_by VARCHAR(128),
   recipients_json JSONB NOT NULL DEFAULT '[]'::jsonb,
   last_attempt_at TIMESTAMPTZ,
   sent_at TIMESTAMPTZ,
@@ -42,8 +47,8 @@ CREATE TABLE IF NOT EXISTS public.second_instalment_reminders (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sir_due_dispatch
-  ON public.second_instalment_reminders (status, scheduled_for)
-  WHERE status IN ('SCHEDULED', 'FAILED_RETRYABLE');
+  ON public.second_instalment_reminders (status, scheduled_for, lease_expires_at)
+  WHERE status IN ('SCHEDULED', 'FAILED_RETRYABLE', 'SENDING');
 
 CREATE INDEX IF NOT EXISTS idx_sir_student_ref
   ON public.second_instalment_reminders (student_ref);

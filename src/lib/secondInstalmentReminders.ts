@@ -22,6 +22,7 @@ export interface ReminderEmailSenderInput {
   subject: string;
   html: string;
   text: string;
+  idempotencyKey: string;
 }
 
 export interface ReminderEmailSenderResult {
@@ -35,6 +36,15 @@ export interface ProcessRemindersDeps {
   sendReminderEmail: (input: ReminderEmailSenderInput) => Promise<ReminderEmailSenderResult>;
   now?: () => Date;
   batchLimit?: number;
+  leaseDurationMs?: number;
+  workerId?: string;
+}
+
+export function buildReminderIdempotencyKey(
+  studentRef: string,
+  reminderType: SecondInstalmentReminderType
+): string {
+  return `sir:${studentRef.trim()}:${reminderType}`;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -211,12 +221,13 @@ export async function scheduleSecondInstalmentReminders(
 
   let inserted = 0;
   for (const r of rows) {
+    const idempotencyKey = buildReminderIdempotencyKey(input.studentRef, r.type);
     const res = await db.query(
       `INSERT INTO public.second_instalment_reminders (
          student_ref, student_name, reminder_type,
          first_instalment_validated_at, final_instalment_due_at, scheduled_for,
-         status, source_payment_ref
-       ) VALUES ($1, $2, $3, $4, $5, $6, 'SCHEDULED', $7)
+         status, idempotency_key, source_payment_ref
+       ) VALUES ($1, $2, $3, $4, $5, $6, 'SCHEDULED', $7, $8)
        ON CONFLICT (student_ref, reminder_type) DO NOTHING
        RETURNING id`,
       [
@@ -226,6 +237,7 @@ export async function scheduleSecondInstalmentReminders(
         schedule.validatedAt.toISOString(),
         schedule.finalDueAt.toISOString(),
         r.scheduledFor.toISOString(),
+        idempotencyKey,
         input.sourcePaymentRef || null,
       ]
     );
@@ -244,6 +256,7 @@ export async function processDueSecondInstalmentReminders(
   deps: ProcessRemindersDeps
 ): Promise<{
   claimed: number;
+  recovered: number;
   sent: number;
   suppressed: number;
   failedRetryable: number;
@@ -252,36 +265,67 @@ export async function processDueSecondInstalmentReminders(
   const now = deps.now ? deps.now() : new Date();
   const nowIso = now.toISOString();
   const limit = deps.batchLimit ?? 25;
+  const leaseDurationMs = deps.leaseDurationMs ?? 10 * 60 * 1000;
+  const leaseExpiresIso = new Date(now.getTime() + leaseDurationMs).toISOString();
+  const workerId = deps.workerId || `worker-${process.pid}`;
 
-  // Step 1: Atomically claim due reminders in a single UPDATE ... FOR UPDATE SKIP LOCKED
-  // so concurrent workers can never claim or send the same reminder twice.
+  let exhaustedAbandoned = 0;
+
+  // Step 1: Atomically expire exhausted SENDING leases and claim due / recoverable reminders
+  // in a single UPDATE ... FOR UPDATE SKIP LOCKED transaction.
   const claimedRows = await deps.withTransaction(db, async (tx) => {
+    const exp = await tx.query(
+      `UPDATE public.second_instalment_reminders
+       SET status = 'FAILED_PERMANENT',
+           lease_expires_at = NULL,
+           last_error = COALESCE(last_error || ' | ', '') || 'Abandoned in SENDING after reaching max_attempts; manual investigation required',
+           updated_at = $1
+       WHERE status = 'SENDING'
+         AND lease_expires_at <= $1
+         AND attempts >= max_attempts
+       RETURNING id`,
+      [nowIso]
+    );
+    exhaustedAbandoned = exp.rows.length;
+
     const upd = await tx.query<any>(
       `UPDATE public.second_instalment_reminders
        SET status = 'SENDING',
            attempts = attempts + 1,
+           claimed_at = $1,
+           lease_expires_at = $3,
+           claimed_by = $4,
            last_attempt_at = $1,
+           recovery_count = CASE WHEN status = 'SENDING' THEN recovery_count + 1 ELSE recovery_count END,
+           last_error = CASE
+             WHEN status = 'SENDING'
+             THEN COALESCE(last_error || ' | ', '') || 'Recovered expired SENDING lease'
+             ELSE last_error
+           END,
            updated_at = $1
        WHERE id IN (
          SELECT id
          FROM public.second_instalment_reminders
-         WHERE status IN ('SCHEDULED', 'FAILED_RETRYABLE')
-           AND scheduled_for <= $1
+         WHERE (
+           (status IN ('SCHEDULED', 'FAILED_RETRYABLE') AND scheduled_for <= $1)
+           OR (status = 'SENDING' AND lease_expires_at <= $1)
+         )
            AND attempts < max_attempts
          ORDER BY scheduled_for ASC, id ASC
          LIMIT $2
          FOR UPDATE SKIP LOCKED
        )
        RETURNING *`,
-      [nowIso, limit]
+      [nowIso, limit, leaseExpiresIso, workerId]
     );
     return upd.rows;
   });
 
+  const recovered = claimedRows.filter((r) => Number(r.recovery_count) > 0 && Number(r.attempts) > 1).length;
   let sent = 0;
   let suppressed = 0;
   let failedRetryable = 0;
-  let failedPermanent = 0;
+  let failedPermanent = exhaustedAbandoned;
 
   // Step 2: Process each claimed reminder independently
   for (const rem of claimedRows) {
@@ -292,6 +336,7 @@ export async function processDueSecondInstalmentReminders(
         `UPDATE public.second_instalment_reminders
          SET status = 'SUPPRESSED_PAID',
              suppressed_at = $1,
+             lease_expires_at = NULL,
              last_error = NULL,
              updated_at = $1
          WHERE id = $2`,
@@ -322,6 +367,7 @@ export async function processDueSecondInstalmentReminders(
       await db.query(
         `UPDATE public.second_instalment_reminders
          SET status = 'FAILED_PERMANENT',
+             lease_expires_at = NULL,
              recipients_json = '[]'::jsonb,
              last_error = $1,
              updated_at = $2
@@ -333,12 +379,15 @@ export async function processDueSecondInstalmentReminders(
     }
 
     // 2c. Send single email addressed to both registered parent & student emails
+    // Reuses the stable per-reminder idempotency_key so retries/recoveries are deduplicated by Resend.
     const emailContent = buildSecondInstalmentReminderEmail({
       studentRef: rem.student_ref,
       studentName: cand.full_name || rem.student_name,
       reminderType: rem.reminder_type as SecondInstalmentReminderType,
       finalDueAt: rem.final_instalment_due_at,
     });
+    const idempotencyKey =
+      rem.idempotency_key || buildReminderIdempotencyKey(rem.student_ref, rem.reminder_type as SecondInstalmentReminderType);
 
     let sendRes: ReminderEmailSenderResult;
     try {
@@ -347,6 +396,7 @@ export async function processDueSecondInstalmentReminders(
         subject: emailContent.subject,
         html: emailContent.html,
         text: emailContent.text,
+        idempotencyKey,
       });
     } catch (err: any) {
       sendRes = { success: false, error: err?.message || 'Email provider threw an error' };
@@ -357,6 +407,7 @@ export async function processDueSecondInstalmentReminders(
         `UPDATE public.second_instalment_reminders
          SET status = 'SENT',
              sent_at = $1,
+             lease_expires_at = NULL,
              recipients_json = $2::jsonb,
              provider_message_id = $3,
              last_error = $4,
@@ -382,6 +433,7 @@ export async function processDueSecondInstalmentReminders(
       await db.query(
         `UPDATE public.second_instalment_reminders
          SET status = $1,
+             lease_expires_at = NULL,
              recipients_json = $2::jsonb,
              last_error = $3,
              updated_at = $4
@@ -395,6 +447,7 @@ export async function processDueSecondInstalmentReminders(
 
   return {
     claimed: claimedRows.length,
+    recovered,
     sent,
     suppressed,
     failedRetryable,

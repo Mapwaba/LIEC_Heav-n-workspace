@@ -51,8 +51,8 @@ export async function GET(req: NextRequest) {
     const db = await getDb();
     const summary = await processDueSecondInstalmentReminders(db, {
       withTransaction,
-      sendReminderEmail: async ({ to, subject, html, text }) => {
-        const res = await sendEmail({ to, subject, html, text });
+      sendReminderEmail: async ({ to, subject, html, text, idempotencyKey }) => {
+        const res = await sendEmail({ to, subject, html, text, idempotencyKey });
         return {
           success: Boolean(res.success),
           messageId: res.messageId || undefined,

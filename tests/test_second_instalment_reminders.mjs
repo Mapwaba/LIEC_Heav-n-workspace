@@ -308,4 +308,184 @@ await test('11. Missing or invalid recipient addresses are handled safely and re
   assert.ok(row.last_error.includes('not-an-email'));
 });
 
+// ======================== HARDENING: SENDING LEASE RECOVERY & IDEMPOTENCY ==
+await test('H1-H2. Active SENDING lease prevents premature recovery; expired lease recovers and delivers once', async () => {
+  await db.query(
+    `INSERT INTO public.candidats (ref, full_name, email, parent_email)
+     VALUES ('#REM-H1', 'Student H1', 'h1@test.local', 'p_h1@test.local')`
+  );
+  await scheduleSecondInstalmentReminders(db, {
+    studentRef: '#REM-H1',
+    studentName: 'Student H1',
+    validatedAt: VALIDATED_AT,
+  });
+
+  // Simulate worker crash after claiming: row stuck in SENDING with 10-min lease
+  const leaseEnd = new Date(DAY_25.getTime() + 10 * 60 * 1000);
+  await db.query(
+    `UPDATE public.second_instalment_reminders
+     SET status = 'SENDING', attempts = 1, claimed_at = $1, lease_expires_at = $2, claimed_by = 'crashed-worker'
+     WHERE student_ref = '#REM-H1' AND reminder_type = 'FIRST_REMINDER_DAY_25'`,
+    [DAY_25.toISOString(), leaseEnd.toISOString()]
+  );
+
+  // H1: 5 minutes later (lease still active) -> MUST NOT reclaim
+  const beforeExpiry = await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => new Date(DAY_25.getTime() + 5 * 60 * 1000),
+    sendReminderEmail: async () => ({ success: true, messageId: 'should-not-send' }),
+  });
+  assert.equal(beforeExpiry.claimed, 0);
+
+  // H2: 11 minutes later (lease expired) -> recovered and sent
+  const sentKeys = [];
+  const afterExpiry = await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => new Date(DAY_25.getTime() + 11 * 60 * 1000),
+    sendReminderEmail: async (payload) => {
+      sentKeys.push(payload.idempotencyKey);
+      return { success: true, messageId: 'msg-recovered-h1' };
+    },
+  });
+  assert.equal(afterExpiry.recovered, 1);
+  assert.equal(afterExpiry.sent, 1);
+  assert.deepEqual(sentKeys, ['sir:#REM-H1:FIRST_REMINDER_DAY_25']);
+
+  const row = (
+    await db.query(
+      `SELECT status, attempts, recovery_count, lease_expires_at FROM public.second_instalment_reminders
+       WHERE student_ref = '#REM-H1' AND reminder_type = 'FIRST_REMINDER_DAY_25'`
+    )
+  ).rows[0];
+  assert.equal(row.status, 'SENT');
+  assert.equal(row.attempts, 2);
+  assert.equal(row.recovery_count, 1);
+  assert.equal(row.lease_expires_at, null);
+});
+
+await test('H3. Concurrent workers attempting to recover the same expired SENDING lease send at most once', async () => {
+  await db.query(
+    `INSERT INTO public.candidats (ref, full_name, email, parent_email)
+     VALUES ('#REM-H3', 'Student H3', 'h3@test.local', 'p_h3@test.local')`
+  );
+  await scheduleSecondInstalmentReminders(db, {
+    studentRef: '#REM-H3',
+    studentName: 'Student H3',
+    validatedAt: VALIDATED_AT,
+  });
+  await db.query(
+    `UPDATE public.second_instalment_reminders
+     SET status = 'SENDING', attempts = 1, claimed_at = $1, lease_expires_at = $1, claimed_by = 'crashed-worker'
+     WHERE student_ref = '#REM-H3' AND reminder_type = 'FIRST_REMINDER_DAY_25'`,
+    [DAY_25.toISOString()]
+  );
+
+  let sends = 0;
+  const deps = {
+    withTransaction,
+    now: () => new Date(DAY_25.getTime() + 60_000),
+    sendReminderEmail: async () => {
+      sends++;
+      return { success: true, messageId: 'msg-h3' };
+    },
+  };
+  const [w1, w2] = await Promise.all([
+    processDueSecondInstalmentReminders(db, deps),
+    processDueSecondInstalmentReminders(db, deps),
+  ]);
+  assert.equal(w1.sent + w2.sent, 1);
+  assert.equal(sends, 1);
+});
+
+await test('H4. Expired SENDING row at max_attempts transitions to FAILED_PERMANENT without retrying', async () => {
+  await db.query(
+    `INSERT INTO public.candidats (ref, full_name, email, parent_email)
+     VALUES ('#REM-H4', 'Student H4', 'h4@test.local', 'p_h4@test.local')`
+  );
+  await scheduleSecondInstalmentReminders(db, {
+    studentRef: '#REM-H4',
+    studentName: 'Student H4',
+    validatedAt: VALIDATED_AT,
+  });
+  await db.query(
+    `UPDATE public.second_instalment_reminders
+     SET status = 'SENDING', attempts = 5, max_attempts = 5, claimed_at = $1, lease_expires_at = $1
+     WHERE student_ref = '#REM-H4' AND reminder_type = 'FIRST_REMINDER_DAY_25'`,
+    [DAY_25.toISOString()]
+  );
+
+  let sends = 0;
+  const res = await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => new Date(DAY_25.getTime() + 60_000),
+    sendReminderEmail: async () => {
+      sends++;
+      return { success: true };
+    },
+  });
+  assert.equal(res.failedPermanent, 1);
+  assert.equal(sends, 0);
+  const row = (
+    await db.query(
+      `SELECT status, lease_expires_at, last_error FROM public.second_instalment_reminders
+       WHERE student_ref = '#REM-H4' AND reminder_type = 'FIRST_REMINDER_DAY_25'`
+    )
+  ).rows[0];
+  assert.equal(row.status, 'FAILED_PERMANENT');
+  assert.equal(row.lease_expires_at, null);
+  assert.ok(row.last_error.includes('max_attempts'));
+});
+
+await test('H5. Provider accepts email, app crashes before SENT, recovery reuses identical idempotencyKey (0 duplicate deliveries)', async () => {
+  await db.query(
+    `INSERT INTO public.candidats (ref, full_name, email, parent_email)
+     VALUES ('#REM-H5', 'Student H5', 'h5@test.local', 'p_h5@test.local')`
+  );
+  await scheduleSecondInstalmentReminders(db, {
+    studentRef: '#REM-H5',
+    studentName: 'Student H5',
+    validatedAt: VALIDATED_AT,
+  });
+
+  // Simulated Resend provider idempotency cache (deduplicates by Idempotency-Key)
+  const providerDeliveredKeys = new Map();
+  let actualEmailsDispatched = 0;
+  const resendLikeSend = async (payload) => {
+    if (!providerDeliveredKeys.has(payload.idempotencyKey)) {
+      actualEmailsDispatched++;
+      providerDeliveredKeys.set(payload.idempotencyKey, `resend-msg-${actualEmailsDispatched}`);
+    }
+    return { success: true, messageId: providerDeliveredKeys.get(payload.idempotencyKey) };
+  };
+
+  // Attempt 1: provider accepts email, then simulated crash leaves row in SENDING (expired lease)
+  const key = 'sir:#REM-H5:FIRST_REMINDER_DAY_25';
+  await resendLikeSend({ idempotencyKey: key });
+  await db.query(
+    `UPDATE public.second_instalment_reminders
+     SET status = 'SENDING', attempts = 1, claimed_at = $1, lease_expires_at = $1
+     WHERE student_ref = '#REM-H5' AND reminder_type = 'FIRST_REMINDER_DAY_25'`,
+    [DAY_25.toISOString()]
+  );
+
+  // Attempt 2 (recovery): reuses exact same idempotencyKey -> provider deduplicates, DB marks SENT
+  const recovery = await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => new Date(DAY_25.getTime() + 60_000),
+    sendReminderEmail: resendLikeSend,
+  });
+  assert.equal(recovery.recovered, 1);
+  assert.equal(recovery.sent, 1);
+  assert.equal(actualEmailsDispatched, 1, 'Resend idempotency key must prevent duplicate email dispatch');
+  const row = (
+    await db.query(
+      `SELECT status, provider_message_id, idempotency_key FROM public.second_instalment_reminders
+       WHERE student_ref = '#REM-H5' AND reminder_type = 'FIRST_REMINDER_DAY_25'`
+    )
+  ).rows[0];
+  assert.equal(row.status, 'SENT');
+  assert.equal(row.provider_message_id, 'resend-msg-1');
+  assert.equal(row.idempotency_key, key);
+});
+
 console.log(`ALL SECOND INSTALMENT REMINDER TESTS PASSED (${passed}/${passed})`);
