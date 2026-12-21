@@ -236,4 +236,12 @@ await test('F. Qualification stage UPDATE avoids PostgreSQL 42P08 (inconsistent 
   assert.ok(p.qualification_date);
 });
 
+await test('G. POST /api/candidats syncs verified qualification state from prospect so WEBINAIRE_STARTED succeeds', async () => {
+  const route = fs.readFileSync(new URL('../src/app/api/candidats/route.ts', import.meta.url), 'utf8');
+  assert.ok(route.includes('prospect_id, qualification_status, qualified_at, registration_completed, first_instalment_paid'));
+  assert.ok(route.includes("verifiedProspect.eligibility_status === 'Eligible'"));
+  assert.ok(route.includes('verifiedProspect.registration_completed === true'));
+  assert.ok(route.includes('verifiedProspect.first_instalment_paid === true'));
+});
+
 console.log(`ALL PROSPECT CRM ATOMICITY TESTS PASSED (${passed}/${passed})`);

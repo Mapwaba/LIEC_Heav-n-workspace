@@ -336,6 +336,42 @@ export async function POST(req: NextRequest) {
         },
       ];
 
+      // Resolve verified server-side qualification state from linked prospect (never trust client flags)
+      let verifiedProspect: any = null;
+      const requestedProspectId = body.prospect_id ? Number(body.prospect_id) : null;
+      if (requestedProspectId && Number.isFinite(requestedProspectId)) {
+        const pRes = await txDb.query(
+          `SELECT id, eligibility_status, registration_completed, first_instalment_paid, qualification_date
+           FROM public.prospects WHERE id = $1`,
+          [requestedProspectId]
+        );
+        if (pRes.rows.length === 1) verifiedProspect = pRes.rows[0];
+      } else if (fullName) {
+        const pRes = await txDb.query(
+          `SELECT id, eligibility_status, registration_completed, first_instalment_paid, qualification_date
+           FROM public.prospects
+           WHERE LOWER(full_name) = LOWER($1)
+             AND stage = 'qualifie'
+             AND eligibility_status = 'Eligible'
+             AND registration_completed = TRUE
+             AND first_instalment_paid = TRUE`,
+          [fullName]
+        );
+        if (pRes.rows.length === 1) verifiedProspect = pRes.rows[0];
+      }
+
+      const isVerifiedQualified = Boolean(
+        verifiedProspect &&
+        verifiedProspect.eligibility_status === 'Eligible' &&
+        verifiedProspect.registration_completed === true &&
+        verifiedProspect.first_instalment_paid === true
+      );
+      const linkedProspectId = verifiedProspect ? verifiedProspect.id : null;
+      const qualStatus = isVerifiedQualified ? 'QUALIFIED' : 'PENDING_QUALIFICATION';
+      const qualAt = isVerifiedQualified ? (verifiedProspect.qualification_date || new Date().toISOString()) : null;
+      const regCompleted = isVerifiedQualified;
+      const firstInstPaid = isVerifiedQualified;
+
       await txDb.query(
         `INSERT INTO candidats (
           ref, initials, full_name, avatar_url, program, cities, adviser,
@@ -344,7 +380,8 @@ export async function POST(req: NextRequest) {
           graduation_year, current_activity, final_year_university,
           country, nationality, current_diploma, tcf_score, garant_info, interview_date,
           admission_status, procedure_status, description, comments,
-          jalons_json, voeux_json, notes_json, pieces_json, history_json, sexe
+          jalons_json, voeux_json, notes_json, pieces_json, history_json, sexe,
+          prospect_id, qualification_status, qualified_at, registration_completed, first_instalment_paid
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7,
           $8, $9, $10, $11, $12,
@@ -352,7 +389,8 @@ export async function POST(req: NextRequest) {
           $19, $20, $21,
           $22, $23, $24, $25, $26, $27,
           $28, $29, $30, $31,
-          $32, $33, $34, $35, $36, $37
+          $32, $33, $34, $35, $36, $37,
+          $38, $39, $40, $41, $42
         )`,
         [
           ref,
@@ -392,8 +430,22 @@ export async function POST(req: NextRequest) {
           JSON.stringify(pieces),
           JSON.stringify(initialHistory),
           sexe,
+          linkedProspectId,
+          qualStatus,
+          qualAt,
+          regCompleted,
+          firstInstPaid,
         ]
       );
+
+      if (linkedProspectId) {
+        await txDb.query(
+          `UPDATE public.prospects
+           SET converted_candidate_ref = COALESCE(converted_candidate_ref, $1)
+           WHERE id = $2`,
+          [ref, linkedProspectId]
+        );
+      }
 
       if (parentFullName && fullName) {
         await txDb.query(
