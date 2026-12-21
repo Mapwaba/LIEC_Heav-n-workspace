@@ -22,7 +22,9 @@ await pg.exec(`
     badge_text VARCHAR(64),
     badge_tone VARCHAR(32),
     meta_right VARCHAR(64),
-    meta_right_tone VARCHAR(32)
+    meta_right_tone VARCHAR(32),
+    qualification_completed BOOLEAN DEFAULT FALSE,
+    qualification_date TIMESTAMPTZ
   );
 
   CREATE TABLE public.demandes (
@@ -210,6 +212,28 @@ await test('E. Regression & source verification: zero prospect_notes.author refe
   assert.ok(elBlock.includes('INSERT INTO prospect_notes (prospect_id, author_name, author_email, author_role, content)'), 'record_eligibility must use author_name');
   const comments = fs.readFileSync(new URL('../src/app/api/prospects/comments/route.ts', import.meta.url), 'utf8');
   assert.ok(comments.includes('INSERT INTO prospect_notes (prospect_id, author_name, author_email, author_role, content)'), 'Prospect comments route unchanged');
+});
+
+await test('F. Qualification stage UPDATE avoids PostgreSQL 42P08 (inconsistent types deduced for parameter $1)', async () => {
+  const ins = await db.query(`INSERT INTO public.prospects (full_name, stage) VALUES ('Synthetic Prospect F', 'diagnostic') RETURNING id`);
+  const pId = ins.rows[0].id;
+  const stage = 'qualifie';
+  const isQualifiedStage = stage === 'qualifie';
+  await db.query(
+    `UPDATE prospects SET
+      stage = $1,
+      badge_text = $2,
+      badge_tone = $3,
+      qualification_completed = CASE WHEN $5::boolean THEN TRUE ELSE qualification_completed END,
+      qualification_date = CASE WHEN $5::boolean AND qualification_date IS NULL THEN CURRENT_TIMESTAMP ELSE qualification_date END
+     WHERE id = $4`,
+    [stage, 'Qualifié CRM', 'gold', pId, isQualifiedStage]
+  );
+  const p = (await db.query(`SELECT stage, badge_text, qualification_completed, qualification_date FROM prospects WHERE id = $1`, [pId])).rows[0];
+  assert.equal(p.stage, 'qualifie');
+  assert.equal(p.badge_text, 'Qualifié CRM');
+  assert.equal(p.qualification_completed, true);
+  assert.ok(p.qualification_date);
 });
 
 console.log(`ALL PROSPECT CRM ATOMICITY TESTS PASSED (${passed}/${passed})`);
