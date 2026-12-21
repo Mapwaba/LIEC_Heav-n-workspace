@@ -519,6 +519,7 @@ export default function DemandesScreen({
     switch (s) {
       case 'New':
       case 'Nouvelle':
+      case 'Nouveau':
         return (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#dcfce7] px-2.5 py-1 text-[10.5px] font-bold text-[#0c685a]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#10b981]" />
@@ -578,7 +579,7 @@ export default function DemandesScreen({
   const totalCount = safeDemandes.length;
   const newCount = safeDemandes.filter((d) => {
     const s = String(d.status || '').toLowerCase();
-    return s === 'new' || s === 'nouvelle';
+    return s === 'new' || s === 'nouvelle' || s === 'nouveau';
   }).length;
 
   const toQualifyCount = safeDemandes.filter((d) => {
@@ -608,7 +609,7 @@ export default function DemandesScreen({
     };
     safeDemandes.forEach((d) => {
       const s = String(d.status || '').toLowerCase();
-      if (s === 'new' || s === 'nouvelle') counts['New']++;
+      if (s === 'new' || s === 'nouvelle' || s === 'nouveau') counts['New']++;
       else if (s === 'to contact' || s === 'à contacter') counts['To Contact']++;
       else if (s === 'in progress' || s === 'en cours') counts['In Progress']++;
       else if (s === 'awaiting info' || s === 'attente infos') counts['Awaiting Info']++;
@@ -1221,7 +1222,7 @@ export default function DemandesScreen({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="rounded-xl bg-[#6ee7b7] px-3 py-1 text-[11px] font-extrabold text-[#064e3b] leading-tight">
-                  {selectedDemande.status === 'New' || selectedDemande.status === 'Nouvelle'
+                  {selectedDemande.status === 'New' || selectedDemande.status === 'Nouvelle' || selectedDemande.status === 'Nouveau'
                     ? 'New Application'
                     : selectedDemande.status || 'Active'}
                 </span>
@@ -1423,7 +1424,9 @@ export default function DemandesScreen({
                 <div className="grid grid-cols-12 gap-2">
                   <span className="col-span-4 text-slate-400 font-medium">Current Level</span>
                   <span className="col-span-8 font-semibold text-slate-700">
-                    {selectedDemande.current_level || '-'}
+                    {isEn && selectedDemande.current_level === 'Candidat en ligne'
+                      ? 'Online Applicant'
+                      : selectedDemande.current_level || '-'}
                   </span>
                 </div>
 
