@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { scheduleSecondInstalmentReminders } from '@/lib/secondInstalmentReminders';
 import { getDb } from '@/lib/db';
 import { authenticateServerRequest, canVerifyFinancialPayments } from '@/lib/rbac';
 import {
@@ -181,6 +182,18 @@ export async function POST(req: NextRequest) {
       ]
     );
 
+    // Schedule Day-25 and Day-45 second-instalment reminders when 1st instalment is validated
+    if (instNum === 1 && status === 'Validated' && validated_at) {
+      await scheduleSecondInstalmentReminders(db, {
+        studentRef: candidate_ref,
+        studentName: candidate_name,
+        validatedAt: validated_at,
+        sourcePaymentRef: payment_ref,
+      }).catch((remErr) => {
+        console.error('[PREPA_PAYMENTS] Reminder scheduling warning:', remErr);
+      });
+    }
+
     // Audit log
     await db.query(
       `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
@@ -268,6 +281,19 @@ export async function PATCH(req: NextRequest) {
           payment_id,
         ]
       );
+
+      // Schedule Day-25 and Day-45 second-instalment reminders when 1st instalment is validated
+      if (Number(payment.instalment_number) === 1) {
+        const validatedAtTs = updateRes.rows[0]?.validated_at || new Date().toISOString();
+        await scheduleSecondInstalmentReminders(db, {
+          studentRef: payment.candidate_ref,
+          studentName: payment.candidate_name,
+          validatedAt: validatedAtTs,
+          sourcePaymentRef: payment.payment_ref,
+        }).catch((remErr) => {
+          console.error('[PREPA_PAYMENTS] Reminder scheduling warning:', remErr);
+        });
+      }
 
       // Log validation event
       await db.query(
