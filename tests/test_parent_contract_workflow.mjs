@@ -121,15 +121,39 @@ async function runTests() {
     assert.ok(workflowSrc.includes('dedupe_key'));
   });
 
-  await test('PDF generator preserves all 20 articles, official footer, Kinshasa 4e niveau address, and parent-only signature', async () => {
-    assert.ok(pdfSrc.includes('ARTICLE 1 - OBJET DU CONTRAT'));
-    assert.ok(pdfSrc.includes('ARTICLE 20 - ACCEPTATION ET ENTRÉE EN VIGUEUR'));
-    assert.ok(pdfSrc.includes('4e niveau ; V/ Kinshasa'));
-    assert.ok(pdfSrc.includes('VAT number: FR39131632598 | SIREN: 131632598 | SIRET: 13163259800010'));
-    assert.ok(pdfSrc.includes('SIGNATURE DU PARENT / TUTEUR - SEULE SIGNATURE REQUISE'));
-    assert.ok(pdfSrc.includes('liec-dg-signature.png'));
-    assert.ok(pdfSrc.includes('liec-stamp.png'));
-    assert.ok(pdfSrc.includes('liec-logo.jpg'));
+  await test('PDF generator preserves all 20 master articles, subclauses, banking/AVI/DRC provisions, footer, and parent-only signature', async () => {
+    for (let i = 1; i <= 20; i++) {
+      assert.ok(pdfSrc.includes(`ARTICLE ${i} -`), `Missing ARTICLE ${i}`);
+    }
+    for (const token of [
+      '2 800 € TTC',
+      'RAWBANK Congo',
+      'CD48 0510 0251 0101 2624 0200 116',
+      'RAWBCDKI',
+      '3.5.1 - Désignation du mandataire',
+      '3.5.2 - Affectation et traçabilité',
+      "ARTICLE 4 - CARACTÈRE DES FRAIS D'ACCOMPAGNEMENT ET CONDITIONS DE REMBOURSEMENT",
+      'ARTICLE 5 - ACOMPTE ET FRAIS ACADÉMIQUES',
+      '10 536 €',
+      '8.1 - Conditions de mise en jeu de la garantie',
+      '8.2 - Obligation de remboursement',
+      '8.3 - Notification et procédure de remboursement',
+      "8.4 - Limitation de l'engagement",
+      '16.1 - Transmission des données',
+      '16.2 - Durée de conservation',
+      '16.3 - Droits des personnes concernées',
+      'République Démocratique du Congo',
+      'juridictions compétentes de Kinshasa',
+      '4e niveau ; V/ Kinshasa',
+      'VAT number: FR39131632598 | SIREN: 131632598 | SIRET: 13163259800010',
+      'SIGNATURE DU PARENT / TUTEUR - SEULE SIGNATURE REQUISE',
+      'liec-dg-signature.png',
+      'liec-stamp.png',
+      'liec-logo.jpg',
+    ]) {
+      assert.ok(pdfSrc.includes(token), `Missing master provision: ${token}`);
+    }
+    assert.ok(workflowSrc.includes('approved_pdf_sha256'), 'Missing immutable approved PDF SHA-256 check');
   });
 
   await test('API route enforces RBAC excluding Finance Officer (relevant_avi_only -> 403)', async () => {

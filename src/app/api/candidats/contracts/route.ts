@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
     if (action === 'approve_for_dispatch') {
       const contractRef = String(body.contract_ref || '').trim();
       if (!contractRef) return NextResponse.json({ error: 'contract_ref is required.' }, { status: 400 });
-      const contract = await approveContractForDispatch(db, contractRef, actorEmail);
+      const contract = await approveContractForDispatch(db, contractRef, actorEmail, deps);
       return NextResponse.json({ ok: true, contract });
     }
 

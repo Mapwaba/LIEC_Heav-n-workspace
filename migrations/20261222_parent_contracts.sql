@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS public.parent_contracts (
   issue_date VARCHAR(32) NOT NULL,
   unsigned_storage_key TEXT,
   signed_storage_key TEXT,
+  approved_pdf_sha256 VARCHAR(64),
+  approved_pdf_base64 TEXT,
   approved_by VARCHAR(255),
   approved_at TIMESTAMPTZ,
   dispatched_by VARCHAR(255),

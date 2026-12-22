@@ -351,8 +351,35 @@ export async function markContractPreviewed(
 export async function approveContractForDispatch(
   db: any,
   contractRef: string,
-  actorEmail: string
+  actorEmail: string,
+  deps: ContractWorkflowDeps = {}
 ): Promise<any> {
+  const preRes = await db.query(`SELECT * FROM parent_contracts WHERE contract_ref = $1`, [contractRef]);
+  if (!preRes.rows.length) throw new Error(`Contract ${contractRef} not found.`);
+  const preContract = preRes.rows[0];
+  if (preContract.status !== 'PREVIEWED') {
+    throw new Error(
+      `Contract ${contractRef} must be PREVIEWED before approval (current status: ${preContract.status}).`
+    );
+  }
+
+  // Stamp LIEC issue date to the approval/dispatch date and freeze the exact PDF bytes + SHA-256
+  const dispatchIssueDate = formatFrenchIssueDate(new Date());
+  const exactApprovedPdfBytes = await generateParentContractPdf({
+    contractRef: preContract.contract_ref,
+    studentFullName: preContract.student_full_name,
+    parentFullName: preContract.parent_full_name || 'Parent / Tuteur légal',
+    parentRelation: preContract.parent_relation || 'Parent / Tuteur légal',
+    issueDate: dispatchIssueDate,
+    assetsDir: deps.assetsDir,
+  });
+  const approvedPdfSha256 = crypto.createHash('sha256').update(exactApprovedPdfBytes).digest('hex');
+  const approvedPdfBase64 = Buffer.from(exactApprovedPdfBytes).toString('base64');
+
+  if (deps.storage && preContract.unsigned_storage_key) {
+    await deps.storage.storePdf(preContract.unsigned_storage_key, exactApprovedPdfBytes);
+  }
+
   return withTransaction(db, async (tx) => {
     const res = await tx.query(
       `SELECT * FROM parent_contracts WHERE contract_ref = $1 FOR UPDATE`,
@@ -370,12 +397,15 @@ export async function approveContractForDispatch(
     const updated = await tx.query(
       `UPDATE parent_contracts
        SET status = 'APPROVED_FOR_DISPATCH',
-           approved_by = $1,
+           issue_date = $1,
+           approved_pdf_sha256 = $2,
+           approved_pdf_base64 = $3,
+           approved_by = $4,
            approved_at = NOW(),
            updated_at = NOW()
-       WHERE contract_ref = $2
+       WHERE contract_ref = $5
        RETURNING *`,
-      [actorEmail, contractRef]
+      [dispatchIssueDate, approvedPdfSha256, approvedPdfBase64, actorEmail, contractRef]
     );
 
     await appendContractActivity(tx, contract.student_ref, {
@@ -384,7 +414,7 @@ export async function approveContractForDispatch(
       eventSeq: 1,
       actor: actorEmail,
       title: 'Parent Contract Approved for Dispatch',
-      summary: `Contract ${contractRef} explicitly approved for dispatch by ${actorEmail}.`,
+      summary: `Contract ${contractRef} explicitly approved for dispatch by ${actorEmail} (SHA-256: ${approvedPdfSha256.slice(0, 12)}).`,
       status: 'APPROVED_FOR_DISPATCH',
       recipientEmail: contract.recipient_email,
       recipientSource: contract.recipient_source,
@@ -393,7 +423,7 @@ export async function approveContractForDispatch(
     await tx.query(
       `INSERT INTO audit_logs (actor, action, entity_ref, outcome, details)
        VALUES ($1, 'PARENT_CONTRACT_APPROVED_FOR_DISPATCH', $2, 'Succès', $3)`,
-      [actorEmail, contract.student_ref, `Approved ${contractRef} for dispatch`]
+      [actorEmail, contract.student_ref, `Approved ${contractRef} for dispatch (sha256=${approvedPdfSha256})`]
     );
 
     return updated.rows[0];
@@ -415,14 +445,26 @@ export async function dispatchParentContract(
       `Dispatch blocked: contract ${contractRef} must be APPROVED_FOR_DISPATCH (current status: ${contract.status}).`
     );
   }
-  if (!contract.recipient_email || !contract.unsigned_storage_key) {
-    throw new Error(`Dispatch blocked: missing recipient email or unsigned PDF for ${contractRef}.`);
+  if (!contract.recipient_email || (!contract.approved_pdf_base64 && !contract.unsigned_storage_key)) {
+    throw new Error(`Dispatch blocked: missing recipient email or approved PDF for ${contractRef}.`);
   }
-  if (!deps.storage || !deps.email) {
-    throw new Error('Storage and email adapters are required for dispatch.');
+  if (!deps.email) {
+    throw new Error('Email adapter is required for dispatch.');
   }
 
-  const pdfBytes = await deps.storage.readPdf(contract.unsigned_storage_key);
+  // Strictly send the exact immutable PDF approved for dispatch (never silently regenerate)
+  const pdfBytes = contract.approved_pdf_base64
+    ? new Uint8Array(Buffer.from(contract.approved_pdf_base64, 'base64'))
+    : await deps.storage!.readPdf(contract.unsigned_storage_key);
+
+  if (contract.approved_pdf_sha256) {
+    const actualSha = crypto.createHash('sha256').update(pdfBytes).digest('hex');
+    if (actualSha !== contract.approved_pdf_sha256) {
+      throw new Error(
+        `Dispatch blocked: approved PDF integrity mismatch for ${contractRef} (expected ${contract.approved_pdf_sha256}, got ${actualSha}).`
+      );
+    }
+  }
   const idempotencyKey = `parent-contract:${contractRef}:send:0`;
 
   const emailRes = await deps.email.sendContractEmail({
