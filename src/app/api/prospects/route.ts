@@ -3,6 +3,7 @@ import { validateProspectPromotion } from '@/lib/prospectPromotionGuard';
 import { getDb, withTransaction } from '../../../lib/db';
 import { authenticateServerRequest, canAssignAdvisor, canPerformManualStatusOverride, canVerifyFinancialPayments, canManageProspects } from '../../../lib/rbac';
 import { sendAdvisorAssignmentEmail } from '../../../lib/emailService';
+import { generateParentContract } from '@/lib/parentContractWorkflow';
 import {
   verifyFirstInstalmentPayment,
   validateRawbankSlip,
@@ -739,7 +740,28 @@ export async function PATCH(req: NextRequest) {
 
       if (!p) return NextResponse.json({ error: 'Prospect not found.' }, { status: 404 });
 
-      return NextResponse.json({ ok: true, prospect: p, message: 'Eligibility assessment recorded successfully.' });
+      let parentContract: any = null;
+      if (eligibilityStatus === 'Eligible' && p.converted_candidate_ref) {
+        try {
+          const cycleKey = `prospect-${pId}-eligible`;
+          const genRes = await generateParentContract(db, {
+            studentRef: p.converted_candidate_ref,
+            prospectId: pId,
+            eligibilityCycleKey: cycleKey,
+            actorEmail: authorEmail || assessedBy,
+          });
+          parentContract = genRes.contract;
+        } catch (contractErr: any) {
+          console.warn('[parentContract] Non-blocking generation notice:', contractErr?.message || contractErr);
+        }
+      }
+
+      return NextResponse.json({
+        ok: true,
+        prospect: p,
+        parent_contract: parentContract,
+        message: 'Eligibility assessment recorded successfully.',
+      });
     }
 
     if (action === 'complete_registration') {
