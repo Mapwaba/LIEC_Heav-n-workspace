@@ -687,12 +687,54 @@ export async function generateParentContractPdf(input: ParentContractPdfInput): 
   });
   cursorY -= 22;
 
-  // --- VERBATIM BODY (PREAMBLE + ARTICLES 1 TO 20) ---
+  // --- VERBATIM BODY (PREAMBLE + ARTICLES 1 TO 20) WITH KEEP-WITH-NEXT HEADING PROTECTION ---
   const blocks = buildMasterDocumentBlocks(input);
-  for (const block of blocks) {
+
+  const isHeadingBlock = (b: DocBlock) =>
+    b.kind === 'article' || b.kind === 'subheading' || b.kind === 'subheading_dark';
+
+  const measureBlockHeight = (b: DocBlock, capParaLines?: number): number => {
+    if (b.kind === 'article') {
+      const lines = wrapText(b.text, fontBold, 10.5, maxWidth);
+      return 6 + lines.length * 14 + 3;
+    }
+    if (b.kind === 'subheading') {
+      const lines = wrapText(b.text, fontBold, 9.8, maxWidth);
+      return 4 + lines.length * 13.5 + 2;
+    }
+    if (b.kind === 'subheading_dark') {
+      const lines = wrapText(b.text, fontBold, 9.5, maxWidth);
+      return 4 + lines.length * 13.5 + 2;
+    }
+    if (b.kind === 'bold_line') {
+      const lines = wrapText(b.text, fontBold, 9.5, maxWidth);
+      const count = capParaLines ? Math.min(lines.length, capParaLines) : lines.length;
+      return count * 13.2 + 4;
+    }
+    const lines = wrapText(b.text, fontRegular, 9.5, maxWidth);
+    const count = capParaLines ? Math.min(lines.length, capParaLines) : lines.length;
+    return count * 13.2 + 5;
+  };
+
+  for (let idx = 0; idx < blocks.length; idx++) {
+    const block = blocks[idx];
+
+    // Keep-with-next: never leave an article or subheading orphaned at the bottom of a page
+    if (isHeadingBlock(block)) {
+      let keepHeight = measureBlockHeight(block);
+      let lookAhead = idx + 1;
+      while (lookAhead < blocks.length && isHeadingBlock(blocks[lookAhead])) {
+        keepHeight += measureBlockHeight(blocks[lookAhead]);
+        lookAhead++;
+      }
+      if (lookAhead < blocks.length) {
+        keepHeight += measureBlockHeight(blocks[lookAhead]);
+      }
+      ensureSpace(keepHeight);
+    }
+
     if (block.kind === 'article') {
       const lines = wrapText(block.text, fontBold, 10.5, maxWidth);
-      ensureSpace(lines.length * 14 + 26);
       cursorY -= 6;
       for (const line of lines) {
         page.drawText(line, { x: marginX, y: cursorY, size: 10.5, font: fontBold, color: brandGreen });
@@ -701,7 +743,6 @@ export async function generateParentContractPdf(input: ParentContractPdfInput): 
       cursorY -= 3;
     } else if (block.kind === 'subheading') {
       const lines = wrapText(block.text, fontBold, 9.8, maxWidth);
-      ensureSpace(lines.length * 13.5 + 18);
       cursorY -= 4;
       for (const line of lines) {
         page.drawText(line, { x: marginX, y: cursorY, size: 9.8, font: fontBold, color: brandGreen });
@@ -710,7 +751,6 @@ export async function generateParentContractPdf(input: ParentContractPdfInput): 
       cursorY -= 2;
     } else if (block.kind === 'subheading_dark') {
       const lines = wrapText(block.text, fontBold, 9.5, maxWidth);
-      ensureSpace(lines.length * 13.5 + 18);
       cursorY -= 4;
       for (const line of lines) {
         page.drawText(line, { x: marginX, y: cursorY, size: 9.5, font: fontBold, color: textDark });
