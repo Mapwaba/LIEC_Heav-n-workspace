@@ -3050,7 +3050,7 @@ export default function LiecWorkspacePage() {
                 <Clock className="w-3.5 h-3.5" />
                 <span>{selectedNotificationModal.time}</span>
               </div>
-              <div className="text-sm text-slate-700 leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-100">
+              <div className="text-sm text-slate-700 leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-100 break-words [overflow-wrap:anywhere] max-h-64 overflow-y-auto">
                 {selectedNotificationModal.desc}
               </div>
               {selectedNotificationModal.recordRef && (
