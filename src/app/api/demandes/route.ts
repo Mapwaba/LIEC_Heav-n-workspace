@@ -3,6 +3,7 @@ import { getDb, withTransaction } from '../../../lib/db';
 import { allocateDemandeRef, allocateCandidatRef } from '../../../lib/referenceAllocator';
 import { authenticateServerRequest, canAssignAdvisor, canPerformManualStatusOverride, canVerifyFinancialPayments, canManageProspects } from '../../../lib/rbac';
 import { sendAdvisorAssignmentEmail } from '../../../lib/emailService';
+import { generateParentContract } from '@/lib/parentContractWorkflow';
 import {
   verifyFirstInstalmentPayment,
   validateRawbankSlip,
@@ -1112,10 +1113,36 @@ export async function PATCH(req: NextRequest) {
         throw txErr;
       }
 
+      let parentContract: any = null;
+      if (eligibilityStatus === 'Eligible') {
+        try {
+          const demNameRes = await db.query(`SELECT full_name FROM demandes WHERE ref = $1`, [ref]);
+          const fullName = demNameRes.rows[0]?.full_name;
+          if (fullName) {
+            const candRes = await db.query(
+              `SELECT ref FROM candidats WHERE LOWER(full_name) = LOWER($1) ORDER BY id DESC LIMIT 1`,
+              [fullName]
+            );
+            const studentRef = candRes.rows[0]?.ref;
+            if (studentRef) {
+              const genRes = await generateParentContract(db, {
+                studentRef,
+                eligibilityCycleKey: `demande-${ref}-eligible`,
+                actorEmail: assessedBy,
+              });
+              parentContract = genRes.contract;
+            }
+          }
+        } catch (contractErr: any) {
+          console.warn('[parentContract] Non-blocking generation notice (demandes):', contractErr?.message || contractErr);
+        }
+      }
+
       return NextResponse.json({
         ok: true,
         eligibility_status: eligibilityStatus,
         assessed_by: assessedBy,
+        parent_contract: parentContract,
         message: `Eligibility evaluated as ${eligibilityStatus}.`,
       });
     }

@@ -5,6 +5,7 @@ import { ESMES_BACHELOR_PROGRAMS, ESMES_MASTER_PROGRAMS } from '@/lib/partnerSch
 import { usePersistentUrlParam } from '@/lib/urlFilterState';
 import RecordPresenceAvatars, { type RecordViewerItem } from '@/components/RecordPresenceAvatars';
 import StudentLifecyclePanel from '@/components/StudentLifecyclePanel';
+import ParentContractPanel from '@/components/ParentContractPanel';
 import { ADMISSION_STATUSES, PROCEDURE_STATUSES, isRecordClosed } from '@/lib/studentLifecycle';
 import {
   Users,
@@ -1542,6 +1543,14 @@ export default function CandidatsScreen({
                       reopenedForCorrection={Boolean(selectedCandidat?.reopened_for_correction)}
                       isEn={isEn}
                       onLifecycleUpdated={async () => {
+                        await onRefresh?.();
+                      }}
+                    />
+                    <ParentContractPanel
+                      candidateRef={selectedCandidat.ref}
+                      role={currentRole}
+                      isEn={isEn}
+                      onUpdated={async () => {
                         await onRefresh?.();
                       }}
                     />
