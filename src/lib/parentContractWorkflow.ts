@@ -482,9 +482,9 @@ export async function dispatchParentContract(
   return withTransaction(db, async (tx) => {
     const updated = await tx.query(
       `UPDATE parent_contracts
-       SET status = $1,
+       SET status = $1::varchar,
            dispatched_by = $2,
-           dispatched_at = CASE WHEN $1 = 'SENT' THEN NOW() ELSE dispatched_at END,
+           dispatched_at = CASE WHEN $1::text = 'SENT' THEN NOW() ELSE dispatched_at END,
            provider_message_id = COALESCE($3, provider_message_id),
            idempotency_key = $4,
            last_error = $5,
@@ -567,10 +567,10 @@ export async function resendParentContract(
   return withTransaction(db, async (tx) => {
     const updated = await tx.query(
       `UPDATE parent_contracts
-       SET status = $1,
+       SET status = $1::varchar,
            resend_count = $2,
            dispatched_by = $3,
-           dispatched_at = CASE WHEN $1 = 'SENT' THEN NOW() ELSE dispatched_at END,
+           dispatched_at = CASE WHEN $1::text = 'SENT' THEN NOW() ELSE dispatched_at END,
            provider_message_id = COALESCE($4, provider_message_id),
            idempotency_key = $5,
            last_error = $6,
