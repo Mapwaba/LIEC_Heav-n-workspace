@@ -7,6 +7,9 @@ import {
   scheduleSecondInstalmentReminders,
   processDueSecondInstalmentReminders,
   resolveRegisteredRecipients,
+  resolveReminderLanguage,
+  buildSecondInstalmentReminderEmail,
+  LIEC_SIGNATURE_IMAGE_URL,
 } from '../src/lib/secondInstalmentReminders.ts';
 
 const pg = new PGlite();
@@ -21,7 +24,8 @@ await pg.exec(`
     parent_email VARCHAR(160),
     parent_full_name VARCHAR(160),
     parent_phone VARCHAR(64),
-    adviser VARCHAR(160)
+    adviser VARCHAR(160),
+    country VARCHAR(80) DEFAULT 'RDC'
   );
   CREATE TABLE public.users (
     id SERIAL PRIMARY KEY,
@@ -626,6 +630,96 @@ await test('E5. Backfill SQL includes Day 55 escalation and SUPPRESSED_OVERDUE_S
   assert.equal(rows[0].status, 'SUPPRESSED_OVERDUE_SUPERSEDED');
   assert.equal(rows[1].reminder_type, 'SECOND_REMINDER_DAY_45');
   assert.equal(rows[2].reminder_type, 'ADVISOR_ESCALATION_DAY_55');
+});
+
+// ======================== LOCALISATION, FOOTER & SIGNATURE CARD ============
+await test('L1. resolveReminderLanguage maps Francophone -> fr, Anglophone -> en, multilingual/missing -> null', async () => {
+  assert.equal(resolveReminderLanguage('RDC'), 'fr');
+  assert.equal(resolveReminderLanguage('Kinshasa, DRC'), 'fr');
+  assert.equal(resolveReminderLanguage('Congo-Brazzaville'), 'fr');
+  assert.equal(resolveReminderLanguage('Senegal'), 'fr');
+  assert.equal(resolveReminderLanguage('Gabon'), 'fr');
+  assert.equal(resolveReminderLanguage('Nigeria'), 'en');
+  assert.equal(resolveReminderLanguage('Ghana'), 'en');
+  assert.equal(resolveReminderLanguage('Kenya'), 'en');
+  assert.equal(resolveReminderLanguage('South Africa'), 'en');
+  assert.equal(resolveReminderLanguage('Cameroon'), null);
+  assert.equal(resolveReminderLanguage('Canada'), null);
+  assert.equal(resolveReminderLanguage(''), null);
+  assert.equal(resolveReminderLanguage(null), null);
+});
+
+await test('L2. French Day 25 & Day 45 templates include French copy, official selectable footer, and signature card', async () => {
+  const d25 = buildSecondInstalmentReminderEmail({
+    studentRef: '#FR-01',
+    studentName: 'Étudiant RDC',
+    reminderType: 'FIRST_REMINDER_DAY_25',
+    finalDueAt: DAY_30,
+    language: 'fr',
+  });
+  assert.ok(d25.subject.includes('Rappel'));
+  assert.ok(d25.text.includes('deuxième et dernier versement'));
+  assert.ok(d25.text.includes('4e niveau ; V/ Kinshasa'));
+  assert.ok(d25.text.includes('FR39131632598'));
+  assert.ok(d25.text.includes('13163259800010'));
+  assert.ok(d25.text.includes('+243 803 615 543'));
+  assert.ok(d25.html.includes(LIEC_SIGNATURE_IMAGE_URL));
+
+  const d45 = buildSecondInstalmentReminderEmail({
+    studentRef: '#FR-01',
+    studentName: 'Étudiant RDC',
+    reminderType: 'SECOND_REMINDER_DAY_45',
+    finalDueAt: DAY_30,
+    language: 'fr',
+  });
+  assert.ok(d45.subject.includes('en retard'));
+  assert.ok(d45.html.includes(LIEC_SIGNATURE_IMAGE_URL));
+  assert.ok(d45.html.includes('4e niveau ; V/ Kinshasa'));
+});
+
+await test('L3. Anglophone student (Nigeria) receives English template with official footer and signature card', async () => {
+  await db.query(
+    `INSERT INTO public.candidats (ref, full_name, email, country)
+     VALUES ('#REM-EN1', 'Student Lagos', 'lagos@test.local', 'Nigeria')`
+  );
+  await scheduleSecondInstalmentReminders(db, {
+    studentRef: '#REM-EN1',
+    studentName: 'Student Lagos',
+    validatedAt: VALIDATED_AT,
+  });
+  const sent = [];
+  const res = await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => DAY_25,
+    sendReminderEmail: async (p) => { sent.push(p); return { success: true, messageId: 'msg-en1' }; },
+  });
+  assert.equal(res.sent, 1);
+  assert.ok(sent[0].subject.includes('Upcoming Final Instalment Reminder'));
+  assert.ok(sent[0].html.includes(LIEC_SIGNATURE_IMAGE_URL));
+  assert.ok(sent[0].text.includes('FR39131632598'));
+});
+
+await test('L4. Multilingual (Cameroon) or missing country transitions to REQUIRES_ADMIN_REVIEW (0 emails sent)', async () => {
+  await db.query(
+    `INSERT INTO public.candidats (ref, full_name, email, country)
+     VALUES ('#REM-CAM', 'Student Cameroon', 'cam@test.local', 'Cameroon')`
+  );
+  await scheduleSecondInstalmentReminders(db, {
+    studentRef: '#REM-CAM',
+    studentName: 'Student Cameroon',
+    validatedAt: VALIDATED_AT,
+  });
+  const sent = [];
+  const res = await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => DAY_25,
+    sendReminderEmail: async (p) => { sent.push(p); return { success: true }; },
+  });
+  assert.equal(res.adminReviewRequired, 1);
+  assert.equal(sent.length, 0);
+  const row = (await db.query(`SELECT status, last_error FROM public.second_instalment_reminders WHERE student_ref = '#REM-CAM' AND reminder_type = 'FIRST_REMINDER_DAY_25'`)).rows[0];
+  assert.equal(row.status, 'REQUIRES_ADMIN_REVIEW');
+  assert.ok(row.last_error.includes('Cameroon'));
 });
 
 console.log(`ALL SECOND INSTALMENT REMINDER TESTS PASSED (${passed}/${passed})`);

@@ -5,6 +5,11 @@ export type SecondInstalmentReminderType =
   | 'SECOND_REMINDER_DAY_45'
   | 'ADVISOR_ESCALATION_DAY_55';
 
+export type ReminderLanguage = 'fr' | 'en';
+
+export const LIEC_SIGNATURE_IMAGE_URL =
+  'https://workspace.liecconsulting.com/email/liec-admissions-finance-signature.jpg';
+
 export type ReminderDeliveryStatus =
   | 'SCHEDULED'
   | 'SENDING'
@@ -193,19 +198,140 @@ export function buildAdvisorEscalationEmail(params: {
   return { subject, html, text };
 }
 
+const FRANCOPHONE_TOKENS = [
+  'rdc', 'drc', 'congo', 'kinshasa', 'lubumbashi', 'goma', 'bukavu', 'matadi', 'kisangani',
+  'brazzaville', 'pointe-noire', 'gabon', 'libreville', 'senegal', 'sénégal', 'dakar',
+  'cote d\'ivoire', 'côte d\'ivoire', 'ivory coast', 'abidjan', 'benin', 'bénin', 'cotonou',
+  'togo', 'lome', 'lomé', 'mali', 'bamako', 'burkina', 'ouagadougou', 'niger', 'niamey',
+  'guinea', 'guinée', 'guinee', 'conakry', 'chad', 'tchad', 'n\'djamena',
+  'central african', 'centrafrique', 'bangui', 'france', 'lyon', 'paris',
+  'madagascar', 'antananarivo', 'burundi', 'bujumbura', 'djibouti', 'comoros', 'comores',
+  'haiti', 'haïti', 'mauritania', 'mauritanie', 'tunisia', 'tunisie', 'morocco', 'maroc', 'algeria', 'algérie',
+];
+
+const ANGLOPHONE_TOKENS = [
+  'nigeria', 'lagos', 'abuja', 'ghana', 'accra', 'kenya', 'nairobi', 'uganda', 'kampala',
+  'south africa', 'johannesburg', 'cape town', 'pretoria', 'zimbabwe', 'harare',
+  'zambia', 'lusaka', 'tanzania', 'dar es salaam', 'botswana', 'gaborone',
+  'namibia', 'windhoek', 'liberia', 'monrovia', 'sierra leone', 'freetown',
+  'gambia', 'banjul', 'malawi', 'lilongwe', 'united kingdom', 'uk', 'london',
+  'united states', 'usa', 'australia', 'new zealand', 'ireland',
+];
+
+const MULTILINGUAL_OR_AMBIGUOUS_TOKENS = [
+  'cameroon', 'cameroun', 'yaounde', 'yaoundé', 'douala',
+  'canada', 'belgium', 'belgique', 'switzerland', 'suisse', 'rwanda', 'kigali',
+  'mauritius', 'maurice', 'seychelles',
+];
+
+function matchesToken(norm: string, token: string): boolean {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^a-zà-ÿ])${escaped}($|[^a-zà-ÿ])`, 'i').test(norm);
+}
+
 /**
- * Builds the reminder email content (addressed to both registered parent and student).
+ * Resolves reminder email language strictly from the student's registered country/town.
+ * Returns 'fr', 'en', or null when missing, multilingual, or unrecognised (never guesses).
+ */
+export function resolveReminderLanguage(countryOrTown: string | null | undefined): ReminderLanguage | null {
+  const norm = String(countryOrTown || '').trim().toLowerCase();
+  if (!norm) return null;
+  if (MULTILINGUAL_OR_AMBIGUOUS_TOKENS.some((t) => matchesToken(norm, t))) return null;
+  if (FRANCOPHONE_TOKENS.some((t) => matchesToken(norm, t))) return 'fr';
+  if (ANGLOPHONE_TOKENS.some((t) => matchesToken(norm, t))) return 'en';
+  return null;
+}
+
+const OFFICIAL_FOOTER_TEXT = [
+  `LIEC - Lyon International Education Consulting`,
+  `Bld du 30 Juin, arrêt Sabena / Réf Centre Elite, C/ Gombe,`,
+  `Bâtiment AIHOM meubles de maison, 4e niveau ; V/ Kinshasa`,
+  `VAT number: FR39131632598`,
+  `SIREN: 131632598`,
+  `SIRET: 13163259800010`,
+  `contacts@liecconsulting.com • liecconsulting.com`,
+  `Tel / WhatsApp: +243 803 615 543 • France: +33 7 69 86 09 13`,
+].join('\n');
+
+const OFFICIAL_FOOTER_HTML = `
+  <div style="margin-top: 24px;">
+    <img
+      src="${LIEC_SIGNATURE_IMAGE_URL}"
+      alt="LIEC Admissions &amp; Finance Desk"
+      width="560"
+      style="width: 100%; max-width: 560px; height: auto; display: block; border: 0; border-radius: 6px;"
+    />
+  </div>
+  <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0; font-size: 11px; line-height: 1.55; color: #475569;">
+    <strong style="color: #092342;">LIEC - Lyon International Education Consulting</strong><br/>
+    Bld du 30 Juin, arrêt Sabena / Réf Centre Elite, C/ Gombe,<br/>
+    Bâtiment AIHOM meubles de maison, 4e niveau ; V/ Kinshasa<br/>
+    VAT number: FR39131632598 &nbsp;|&nbsp; SIREN: 131632598 &nbsp;|&nbsp; SIRET: 13163259800010<br/>
+    <a href="mailto:contacts@liecconsulting.com" style="color: #0f3d4c; text-decoration: none;">contacts@liecconsulting.com</a> &bull;
+    <a href="https://liecconsulting.com" style="color: #0f3d4c; text-decoration: none;">liecconsulting.com</a><br/>
+    Tel / WhatsApp: +243 803 615 543 &bull; France: +33 7 69 86 09 13
+  </div>
+`.trim();
+
+/**
+ * Builds the localised Day-25 / Day-45 reminder email content (French or English)
+ * with the official LIEC signature card and selectable company footer.
  */
 export function buildSecondInstalmentReminderEmail(params: {
   studentRef: string;
   studentName: string;
   reminderType: SecondInstalmentReminderType;
   finalDueAt: Date | string;
+  language?: ReminderLanguage;
 }): { subject: string; html: string; text: string } {
   const dueIso = (typeof params.finalDueAt === 'string' ? new Date(params.finalDueAt) : params.finalDueAt)
     .toISOString()
     .slice(0, 10);
   const isSecond = params.reminderType === 'SECOND_REMINDER_DAY_45';
+  const lang: ReminderLanguage = params.language || 'en';
+
+  if (lang === 'fr') {
+    const reminderLabel = isSecond
+      ? 'Second rappel — Échéance dépassée (15 jours après la date limite)'
+      : 'Premier rappel (5 jours avant la date limite)';
+    const subject = isSecond
+      ? `[LIEC Heav'n] Rappel urgent : Deuxième et dernier versement en retard — ${params.studentName} (${params.studentRef})`
+      : `[LIEC Heav'n] Rappel : Échéance du deuxième et dernier versement — ${params.studentName} (${params.studentRef})`;
+    const bodyLead = isSecond
+      ? `Selon nos registres financiers, le deuxième et dernier versement pour ${params.studentName} demeure impayé après la date limite du ${dueIso}. Nous vous prions de bien vouloir régulariser le solde dans les plus brefs délais et de transmettre votre preuve de paiement à LIEC.`
+      : `Nous vous rappelons que l’échéance du deuxième et dernier versement pour ${params.studentName} est fixée au ${dueIso}. Merci d’effectuer le règlement avant cette date limite et de transmettre votre preuve de paiement à LIEC.`;
+    const disregard = `Si vous avez déjà effectué ce règlement, veuillez ne pas tenir compte de ce message dès validation par notre service Finance.`;
+
+    const text = [
+      `LIEC Heav'n — Rappel du deuxième et dernier versement`,
+      ``,
+      `Étudiant(e) : ${params.studentName} (${params.studentRef})`,
+      `Objet du rappel : ${reminderLabel}`,
+      `Date limite du dernier versement : ${dueIso}`,
+      ``,
+      bodyLead,
+      ``,
+      disregard,
+      ``,
+      `---`,
+      OFFICIAL_FOOTER_TEXT,
+    ].join('\n');
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; color: #092342; line-height: 1.55; max-width: 600px;">
+        <h2 style="color: #0f3d4c; margin-bottom: 8px;">LIEC Heav’n — Rappel du deuxième et dernier versement</h2>
+        <p style="margin: 4px 0;"><strong>Étudiant(e) :</strong> ${params.studentName} (${params.studentRef})</p>
+        <p style="margin: 4px 0;"><strong>Avis :</strong> ${reminderLabel}</p>
+        <p style="margin: 4px 0;"><strong>Date limite du dernier versement :</strong> ${dueIso}</p>
+        <p style="margin-top: 16px;">${bodyLead}</p>
+        <p style="margin-top: 12px; font-size: 13px; color: #475569;">${disregard}</p>
+        ${OFFICIAL_FOOTER_HTML}
+      </div>
+    `.trim();
+
+    return { subject, html, text };
+  }
+
   const reminderLabel = isSecond
     ? 'Second & Overdue Reminder (15 days past due date)'
     : 'First Reminder (5 days before due date)';
@@ -214,6 +340,11 @@ export function buildSecondInstalmentReminderEmail(params: {
     ? `[LIEC Heav'n] Overdue Final Instalment Reminder — ${params.studentName} (${params.studentRef})`
     : `[LIEC Heav'n] Upcoming Final Instalment Reminder — ${params.studentName} (${params.studentRef})`;
 
+  const bodyLead = isSecond
+    ? `Our financial records indicate that the second and final instalment for ${params.studentName} remains unpaid past the ${dueIso} deadline. Please settle the balance promptly and submit your payment proof to LIEC.`
+    : `This is a courtesy reminder that the second and final instalment for ${params.studentName} is due on ${dueIso}. Please arrange payment before the deadline and submit your payment proof to LIEC.`;
+  const disregard = `If you have already settled this instalment, please disregard this notice once our Finance team validates your payment.`;
+
   const text = [
     `LIEC Heav'n — Second & Final Instalment Payment Reminder`,
     ``,
@@ -221,31 +352,23 @@ export function buildSecondInstalmentReminderEmail(params: {
     `Reminder: ${reminderLabel}`,
     `Final Instalment Due Date: ${dueIso}`,
     ``,
-    isSecond
-      ? `Our financial records indicate that the second and final instalment for ${params.studentName} remains unpaid past the ${dueIso} deadline. Please settle the balance promptly and submit your payment proof to LIEC.`
-      : `This is a courtesy reminder that the second and final instalment for ${params.studentName} is due on ${dueIso}. Please arrange payment before the deadline and submit your payment proof to LIEC.`,
+    bodyLead,
     ``,
-    `If you have already settled this instalment, please disregard this notice once our Finance team validates your payment.`,
+    disregard,
     ``,
-    `LIEC Consulting — Admissions & Finance Desk`,
+    `---`,
+    OFFICIAL_FOOTER_TEXT,
   ].join('\n');
 
   const html = `
-    <div style="font-family: Arial, sans-serif; color: #092342; line-height: 1.5; max-width: 600px;">
+    <div style="font-family: Arial, sans-serif; color: #092342; line-height: 1.55; max-width: 600px;">
       <h2 style="color: #0f3d4c; margin-bottom: 8px;">LIEC Heav’n — Second &amp; Final Instalment Reminder</h2>
       <p style="margin: 4px 0;"><strong>Student:</strong> ${params.studentName} (${params.studentRef})</p>
       <p style="margin: 4px 0;"><strong>Notice:</strong> ${reminderLabel}</p>
       <p style="margin: 4px 0;"><strong>Final Instalment Due Date:</strong> ${dueIso}</p>
-      <p style="margin-top: 16px;">
-        ${
-          isSecond
-            ? `Our financial records indicate that the second and final instalment for <strong>${params.studentName}</strong> remains unpaid past the <strong>${dueIso}</strong> deadline. Please settle the balance promptly and submit your payment proof to LIEC.`
-            : `This is a courtesy reminder that the second and final instalment for <strong>${params.studentName}</strong> is due on <strong>${dueIso}</strong>. Please arrange payment before the deadline and submit your payment proof to LIEC.`
-        }
-      </p>
-      <p style="font-size: 12px; color: #64748b; margin-top: 20px;">
-        LIEC Consulting — Admissions &amp; Finance Desk
-      </p>
+      <p style="margin-top: 16px;">${bodyLead}</p>
+      <p style="margin-top: 12px; font-size: 13px; color: #475569;">${disregard}</p>
+      ${OFFICIAL_FOOTER_HTML}
     </div>
   `.trim();
 
@@ -456,8 +579,9 @@ export async function processDueSecondInstalmentReminders(
       parent_phone?: string | null;
       adviser?: string | null;
       full_name?: string | null;
+      country?: string | null;
     }>(
-      `SELECT email, parent_email, parent_full_name, parent_phone, adviser, full_name
+      `SELECT email, parent_email, parent_full_name, parent_phone, adviser, full_name, country
        FROM public.candidats WHERE ref = $1 LIMIT 1`,
       [rem.student_ref]
     );
@@ -577,6 +701,30 @@ export async function processDueSecondInstalmentReminders(
     }
 
     // 2c. Day-25 / Day-45 Student & Parent Email Reminders
+    const reminderLang = resolveReminderLanguage(cand.country);
+    if (!reminderLang) {
+      const errMsg = cand.country
+        ? `Cannot reliably determine reminder language for registered country/town "${cand.country}"; administrative review required.`
+        : 'Missing student country/town for reminder language localisation; administrative review required.';
+      await db.query(
+        `UPDATE public.second_instalment_reminders
+         SET status = 'REQUIRES_ADMIN_REVIEW',
+             lease_expires_at = NULL,
+             recipients_json = '[]'::jsonb,
+             last_error = $1,
+             updated_at = $2
+         WHERE id = $3`,
+        [errMsg, nowIso, rem.id]
+      );
+      await db.query(
+        `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
+         VALUES ('System (Reminder Cron)', 'SECOND_INSTALMENT_REMINDER_ADMIN_REVIEW', $1, 'Revue Requise', $2)`,
+        [rem.student_ref, errMsg]
+      ).catch(() => {});
+      adminReviewRequired++;
+      continue;
+    }
+
     const { studentEmailValid, recipients, invalidStudentEmail } = resolveRegisteredRecipients(cand);
 
     if (!studentEmailValid || recipients.length === 0) {
@@ -602,6 +750,7 @@ export async function processDueSecondInstalmentReminders(
       studentName: cand.full_name || rem.student_name,
       reminderType: rem.reminder_type as SecondInstalmentReminderType,
       finalDueAt: rem.final_instalment_due_at,
+      language: reminderLang,
     });
 
     let sendRes: ReminderEmailSenderResult;
