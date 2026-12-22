@@ -268,19 +268,19 @@ function buildMasterDocumentBlocks(input: ParentContractPdfInput): DocBlock[] {
     },
     {
       kind: 'para',
-      text: 'Les sommes correspondant aux prestations effectivement réalisées demeurent acquises à LIEC, sous réserve des dispositions légales impératives applicables.',
+      text: "Les sommes correspondant aux prestations effectivement réalisées ou déjà engagées demeurent acquises à LIEC, sous réserve des dispositions légales impératives applicables ainsi que des droits légaux de rétractation et de remboursement dont bénéficie le Client.",
     },
     {
       kind: 'para',
-      text: "En cas d'annulation, de désistement ou d'interruption du projet d'études, les conséquences financières seront déterminées en tenant compte des prestations déjà réalisées, des prestations effectivement engagées et non récupérables, des éventuelles prestations restant à exécuter et des droits impératifs du Client en matière de rétractation et de remboursement.",
+      text: "En cas d'annulation, de désistement ou d'interruption du projet d'études, les conséquences financières sont déterminées en tenant compte des prestations déjà réalisées, des prestations effectivement engagées et non récupérables, des éventuelles prestations restant à exécuter et des droits impératifs du Client en matière de rétractation, de remboursement et de protection des consommateurs, notamment dans les circonstances suivantes : (1) un refus d'admission par un établissement d'enseignement ; (2) un refus de visa étudiant ; (3) un abandon du projet d'études ; (4) un désistement du Client ou de l'étudiant ; (5) une absence du Client ou de l'étudiant à un rendez-vous ou à un entretien programmé ; (6) la non-fourniture des documents requis pour le traitement du dossier ; (7) la transmission d'informations ou de documents inexacts, incomplets ou falsifiés ; (8) toute circonstance indépendante de la volonté de LIEC.",
     },
     {
       kind: 'para',
-      text: "Un refus d'admission, un refus de visa ou une décision défavorable prise par un organisme tiers ne constitue pas, à lui seul, un manquement de LIEC lorsque celle-ci a correctement exécuté ses obligations contractuelles.",
+      text: "Ces circonstances ne constituent pas, à elles seules, un manquement de LIEC lorsque celle-ci a correctement exécuté ses obligations contractuelles.",
     },
     {
       kind: 'para',
-      text: 'Cette disposition ne prive pas le Client des droits qui lui sont reconnus par la législation applicable.',
+      text: "La présente disposition ne saurait être interprétée comme une renonciation aux droits légaux impératifs reconnus au Client par la législation applicable en matière de rétractation, de remboursement et de protection des consommateurs.",
     },
 
     // ARTICLE 5
@@ -291,19 +291,23 @@ function buildMasterDocumentBlocks(input: ParentContractPdfInput): DocBlock[] {
     },
     {
       kind: 'para',
-      text: "Ces sommes sont soumises aux conditions contractuelles et aux politiques d'annulation et de remboursement de l'établissement bénéficiaire.",
+      text: "Ces sommes sont régies par les conditions contractuelles et les politiques d'annulation et de remboursement de l'établissement bénéficiaire qui reçoit les fonds.",
     },
     {
       kind: 'para',
-      text: 'Lorsque LIEC intervient comme intermédiaire dans le paiement ou le transfert de ces sommes, elle assure le suivi administratif et la transmission des justificatifs disponibles.',
+      text: "En cas de refus de visa, d'annulation, de désistement ou de toute autre circonstance susceptible d'ouvrir un droit à une demande de remboursement, la demande est traitée conformément aux conditions, procédures, modalités et délais applicables de l'établissement concerné.",
     },
     {
       kind: 'para',
-      text: "En cas de refus de visa, d'annulation, de désistement ou de toute autre circonstance susceptible d'ouvrir un droit à remboursement, la demande sera traitée conformément aux conditions de l'établissement concerné.",
+      text: "Lorsque LIEC intervient en qualité d'intermédiaire dans le paiement ou le transfert de ces sommes, son rôle se limite au suivi administratif, à la transmission des justificatifs disponibles et à l'assistance dans la démarche correspondante.",
     },
     {
       kind: 'para',
-      text: "LIEC ne garantit pas le remboursement d'une somme que l'établissement bénéficiaire refuse légalement de restituer, sans préjudice de la responsabilité propre de LIEC en cas de faute dans l'exécution de ses obligations.",
+      text: "LIEC ne garantit pas le remboursement d'une somme que l'établissement bénéficiaire est en droit de refuser de restituer en application de ses conditions contractuelles applicables.",
+    },
+    {
+      kind: 'para',
+      text: "LIEC demeure toutefois responsable de ses propres fautes ou manquements dans l'exécution de ses obligations contractuelles.",
     },
 
     // ARTICLE 6
