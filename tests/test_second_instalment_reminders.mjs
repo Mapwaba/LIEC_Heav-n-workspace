@@ -25,7 +25,8 @@ await pg.exec(`
     parent_full_name VARCHAR(160),
     parent_phone VARCHAR(64),
     adviser VARCHAR(160),
-    country VARCHAR(80) DEFAULT 'RDC'
+    country VARCHAR(80) DEFAULT 'RDC',
+    history_json TEXT DEFAULT '[]'
   );
   CREATE TABLE public.users (
     id SERIAL PRIMARY KEY,
@@ -720,6 +721,93 @@ await test('L4. Multilingual (Cameroon) or missing country transitions to REQUIR
   const row = (await db.query(`SELECT status, last_error FROM public.second_instalment_reminders WHERE student_ref = '#REM-CAM' AND reminder_type = 'FIRST_REMINDER_DAY_25'`)).rows[0];
   assert.equal(row.status, 'REQUIRES_ADMIN_REVIEW');
   assert.ok(row.last_error.includes('Cameroon'));
+});
+
+// ======================== ACTIVITIES TIMELINE (history_json) ===============
+await test('ACT-01..09 Reminder Activities: Day 25, Day 45, Day 55, recipients, failure/suppression exclusion, deduplication, existing history preserved', async () => {
+  const existingEntry = [{ timestamp: '2026-01-01 09:00:00', author: 'Advisor Alice', activity_type: 'RECORD_CREATED', details: 'Existing advisor entry' }];
+  await db.query(
+    `INSERT INTO public.candidats (ref, full_name, email, parent_email, parent_full_name, parent_phone, adviser, country, history_json)
+     VALUES ('#ACT-01', 'Student Activity', 'act1@test.local', 'pact1@test.local', 'Parent Act', '+243810000099', 'Advisor Alice', 'RDC', $1)`,
+    [JSON.stringify(existingEntry)]
+  );
+  await scheduleSecondInstalmentReminders(db, {
+    studentRef: '#ACT-01',
+    studentName: 'Student Activity',
+    validatedAt: VALIDATED_AT,
+  });
+
+  // 1 & 4. Day 25 sent (both parent & student) -> 1 FIRST_REMINDER_SENT entry; existing history preserved
+  await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => DAY_25,
+    sendReminderEmail: async () => ({ success: true, messageId: 'act-d25' }),
+  });
+  let hist = JSON.parse((await db.query(`SELECT history_json FROM public.candidats WHERE ref = '#ACT-01'`)).rows[0].history_json);
+  assert.equal(hist.length, 2);
+  assert.equal(hist[0].activity_type, 'SECOND_INSTALMENT_FIRST_REMINDER_SENT');
+  assert.deepEqual(hist[0].recipients, ['act1@test.local', 'pact1@test.local']);
+  assert.equal(hist[0].language, 'French');
+  assert.equal(hist[0].stage, 'Day 25');
+  assert.equal(hist[0].delivery_status, 'Sent');
+  assert.equal(hist[1].activity_type, 'RECORD_CREATED');
+
+  // 2. Day 45 sent -> 1 FINAL_REMINDER_SENT entry
+  await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => DAY_45,
+    sendReminderEmail: async () => ({ success: true, messageId: 'act-d45' }),
+  });
+  hist = JSON.parse((await db.query(`SELECT history_json FROM public.candidats WHERE ref = '#ACT-01'`)).rows[0].history_json);
+  assert.equal(hist.length, 3);
+  assert.equal(hist[0].activity_type, 'SECOND_INSTALMENT_FINAL_REMINDER_SENT');
+  assert.equal(hist[0].stage, 'Day 45');
+
+  // 8. Day 55 escalation -> ADVISOR_ESCALATION_SENT clearly distinguished as internal
+  await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => DAY_55,
+    sendReminderEmail: async () => ({ success: true, messageId: 'act-d55' }),
+  });
+  hist = JSON.parse((await db.query(`SELECT history_json FROM public.candidats WHERE ref = '#ACT-01'`)).rows[0].history_json);
+  assert.equal(hist.length, 4);
+  assert.equal(hist[0].activity_type, 'SECOND_INSTALMENT_ADVISOR_ESCALATION_SENT');
+  assert.equal(hist[0].is_internal_escalation, true);
+  assert.equal(hist[0].assigned_advisor, 'Advisor Alice');
+  assert.ok(hist[0].details.includes('internal notification'));
+
+  // 6. Retry/recovery deduplication: simulate Day-25 row forced back to SENDING and re-processed -> still only 4 entries
+  await db.query(
+    `UPDATE public.second_instalment_reminders SET status = 'SENDING', attempts = 1, lease_expires_at = $1
+     WHERE student_ref = '#ACT-01' AND reminder_type = 'FIRST_REMINDER_DAY_25'`,
+    [DAY_25.toISOString()]
+  );
+  await processDueSecondInstalmentReminders(db, {
+    withTransaction,
+    now: () => new Date(DAY_25.getTime() + 60_000),
+    sendReminderEmail: async () => ({ success: true, messageId: 'act-d25-dup' }),
+  });
+  hist = JSON.parse((await db.query(`SELECT history_json FROM public.candidats WHERE ref = '#ACT-01'`)).rows[0].history_json);
+  assert.equal(hist.length, 4, 'Duplicate Activity entry must be prevented on retry/recovery');
+
+  // 3. Student-only delivery (#REM-E1) recorded only student email on every sent reminder
+  const e1Hist = JSON.parse((await db.query(`SELECT history_json FROM public.candidats WHERE ref = '#REM-E1'`)).rows[0].history_json);
+  assert.ok(e1Hist.length >= 1);
+  assert.ok(e1Hist.every((h) => JSON.stringify(h.recipients) === JSON.stringify(['e1@test.local'])));
+
+  // 5. Failed email (#REM-E2) created 0 Activity entries
+  const e2Hist = JSON.parse((await db.query(`SELECT history_json FROM public.candidats WHERE ref = '#REM-E2'`)).rows[0].history_json);
+  assert.equal(e2Hist.length, 0);
+
+  // 7. Paid student suppressed reminder (#REM-02) created 0 sent-email Activity entries
+  const r2Hist = JSON.parse((await db.query(`SELECT history_json FROM public.candidats WHERE ref = '#REM-02'`)).rows[0].history_json);
+  assert.equal(r2Hist.length, 0);
+});
+
+await test('ACT-10 Access control: GET /api/candidats enforces auth and module RBAC before returning history_json', async () => {
+  const candsRoute = fs.readFileSync(new URL('../src/app/api/candidats/route.ts', import.meta.url), 'utf8');
+  assert.ok(candsRoute.includes('authenticateServerRequest(req, db)'));
+  assert.ok(candsRoute.includes("evaluateModuleAccess(auth.user, 'candidats')"));
 });
 
 console.log(`ALL SECOND INSTALMENT REMINDER TESTS PASSED (${passed}/${passed})`);

@@ -418,6 +418,68 @@ export async function isSecondInstalmentPaid(
   return false;
 }
 
+export type ReminderActivityType =
+  | 'SECOND_INSTALMENT_FIRST_REMINDER_SENT'
+  | 'SECOND_INSTALMENT_FINAL_REMINDER_SENT'
+  | 'SECOND_INSTALMENT_ADVISOR_ESCALATION_SENT';
+
+export interface ReminderActivityEntry {
+  timestamp: string;
+  author: string;
+  activity_type: ReminderActivityType;
+  details: string;
+  reminder_id: number;
+  idempotency_key: string;
+  stage: 'Day 25' | 'Day 45' | 'Day 55';
+  recipients: string[];
+  language?: 'French' | 'English';
+  subject?: string;
+  delivery_status: 'Sent';
+  source: string;
+  is_internal_escalation?: boolean;
+  assigned_advisor?: string;
+}
+
+/**
+ * Atomically appends a deduplicated Activity entry to candidats.history_json
+ * inside the caller's transaction (locked via SELECT ... FOR UPDATE).
+ * Preserves all existing history entries and never duplicates by reminder_id or idempotency_key.
+ */
+async function appendReminderActivity(
+  tx: DBClient,
+  studentRef: string,
+  entry: ReminderActivityEntry
+): Promise<boolean> {
+  const res = await tx.query<{ history_json?: string | null }>(
+    `SELECT history_json FROM public.candidats WHERE ref = $1 FOR UPDATE`,
+    [studentRef]
+  );
+  if (res.rows.length === 0) return false;
+
+  let history: any[] = [];
+  try {
+    const parsed = JSON.parse(res.rows[0].history_json || '[]');
+    if (Array.isArray(parsed)) history = parsed;
+  } catch {
+    history = [];
+  }
+
+  const alreadyRecorded = history.some(
+    (h) =>
+      h &&
+      ((entry.reminder_id && h.reminder_id === entry.reminder_id) ||
+        (entry.idempotency_key && h.idempotency_key === entry.idempotency_key))
+  );
+  if (alreadyRecorded) return false;
+
+  history.unshift(entry);
+  await tx.query(
+    `UPDATE public.candidats SET history_json = $1 WHERE ref = $2`,
+    [JSON.stringify(history), studentRef]
+  );
+  return true;
+}
+
 /**
  * Schedules the Day-25 and Day-45 reminders idempotently when first instalment is validated.
  * Uses ON CONFLICT (student_ref, reminder_type) DO NOTHING so repeated validations never duplicate schedules.
@@ -663,23 +725,42 @@ export async function processDueSecondInstalmentReminders(
       }
 
       if (escRes.success) {
-        await db.query(
-          `UPDATE public.second_instalment_reminders
-           SET status = 'SENT',
-               sent_at = $1,
-               lease_expires_at = NULL,
-               recipients_json = $2::jsonb,
-               provider_message_id = $3,
-               last_error = NULL,
-               updated_at = $1
-           WHERE id = $4`,
-          [nowIso, JSON.stringify([advisorEmail]), escRes.messageId || null, rem.id]
-        );
-        await db.query(
-          `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
-           VALUES ('System (Reminder Cron)', 'SECOND_INSTALMENT_ADVISOR_ESCALATED', $1, 'Succès', $2)`,
-          [rem.student_ref, `Day-55 escalation sent to advisor ${advisorName} (${advisorEmail}).`]
-        ).catch(() => {});
+        const activityTimestamp = nowIso.replace('T', ' ').substring(0, 19);
+        const activityEntry: ReminderActivityEntry = {
+          timestamp: activityTimestamp,
+          author: "LIEC Heav'n automatic reminder service",
+          activity_type: 'SECOND_INSTALMENT_ADVISOR_ESCALATION_SENT',
+          details: `Advisor escalation initiated (Day 55 — internal notification, no student/parent email sent) | Assigned advisor: ${advisorName} (${advisorEmail}) | Reason: Second instalment remains unpaid after the final reminder | Status: Sent`,
+          reminder_id: Number(rem.id),
+          idempotency_key: idempotencyKey,
+          stage: 'Day 55',
+          recipients: [advisorEmail],
+          subject: escEmail.subject,
+          delivery_status: 'Sent',
+          source: "LIEC Heav'n automatic reminder service",
+          is_internal_escalation: true,
+          assigned_advisor: advisorName,
+        };
+        await deps.withTransaction(db, async (tx) => {
+          await tx.query(
+            `UPDATE public.second_instalment_reminders
+             SET status = 'SENT',
+                 sent_at = $1,
+                 lease_expires_at = NULL,
+                 recipients_json = $2::jsonb,
+                 provider_message_id = $3,
+                 last_error = NULL,
+                 updated_at = $1
+             WHERE id = $4`,
+            [nowIso, JSON.stringify([advisorEmail]), escRes.messageId || null, rem.id]
+          );
+          await appendReminderActivity(tx, rem.student_ref, activityEntry);
+          await tx.query(
+            `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
+             VALUES ('System (Reminder Cron)', 'SECOND_INSTALMENT_ADVISOR_ESCALATED', $1, 'Succès', $2)`,
+            [rem.student_ref, `Day-55 escalation sent to advisor ${advisorName} (${advisorEmail}).`]
+          );
+        });
         sent++;
       } else {
         const nextStatus: ReminderDeliveryStatus =
@@ -767,23 +848,49 @@ export async function processDueSecondInstalmentReminders(
     }
 
     if (sendRes.success) {
-      await db.query(
-        `UPDATE public.second_instalment_reminders
-         SET status = 'SENT',
-             sent_at = $1,
-             lease_expires_at = NULL,
-             recipients_json = $2::jsonb,
-             provider_message_id = $3,
-             last_error = NULL,
-             updated_at = $1
-         WHERE id = $4`,
-        [nowIso, JSON.stringify(recipients), sendRes.messageId || null, rem.id]
-      );
-      await db.query(
-        `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
-         VALUES ('System (Reminder Cron)', 'SECOND_INSTALMENT_REMINDER_SENT', $1, 'Succès', $2)`,
-        [rem.student_ref, `${rem.reminder_type} sent to ${recipients.join(', ')}`]
-      ).catch(() => {});
+      const isSecond = rem.reminder_type === 'SECOND_REMINDER_DAY_45';
+      const activityType: ReminderActivityType = isSecond
+        ? 'SECOND_INSTALMENT_FINAL_REMINDER_SENT'
+        : 'SECOND_INSTALMENT_FIRST_REMINDER_SENT';
+      const title = isSecond ? 'Final reminder sent' : 'First reminder sent';
+      const stage = isSecond ? 'Day 45' : 'Day 25';
+      const langLabel = reminderLang === 'fr' ? 'French' : 'English';
+      const activityTimestamp = nowIso.replace('T', ' ').substring(0, 19);
+      const activityEntry: ReminderActivityEntry = {
+        timestamp: activityTimestamp,
+        author: "LIEC Heav'n automatic reminder service",
+        activity_type: activityType,
+        details: `${title} (${stage}) | Recipients: ${recipients.join(', ')} | Language: ${langLabel} | Subject: ${emailContent.subject} | Delivery status: Sent | Source: LIEC Heav'n automatic reminder service`,
+        reminder_id: Number(rem.id),
+        idempotency_key: idempotencyKey,
+        stage,
+        recipients,
+        language: langLabel,
+        subject: emailContent.subject,
+        delivery_status: 'Sent',
+        source: "LIEC Heav'n automatic reminder service",
+        is_internal_escalation: false,
+      };
+      await deps.withTransaction(db, async (tx) => {
+        await tx.query(
+          `UPDATE public.second_instalment_reminders
+           SET status = 'SENT',
+               sent_at = $1,
+               lease_expires_at = NULL,
+               recipients_json = $2::jsonb,
+               provider_message_id = $3,
+               last_error = NULL,
+               updated_at = $1
+           WHERE id = $4`,
+          [nowIso, JSON.stringify(recipients), sendRes.messageId || null, rem.id]
+        );
+        await appendReminderActivity(tx, rem.student_ref, activityEntry);
+        await tx.query(
+          `INSERT INTO public.audit_logs (actor, action, entity_ref, outcome, details)
+           VALUES ('System (Reminder Cron)', 'SECOND_INSTALMENT_REMINDER_SENT', $1, 'Succès', $2)`,
+          [rem.student_ref, `${rem.reminder_type} sent to ${recipients.join(', ')}`]
+        );
+      });
       sent++;
     } else {
       const nextStatus: ReminderDeliveryStatus =
